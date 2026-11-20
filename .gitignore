@@ -1,0 +1,5 @@
+/MDK-ARM/GimbalJointDebugging/
+/MDK-ARM/_build.log
+/MDK-ARM/*.lst
+/MDK-ARM/*.uvguix.*
+__pycache__/

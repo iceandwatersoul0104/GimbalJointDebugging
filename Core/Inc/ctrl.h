@@ -3,9 +3,8 @@
   * @file    ctrl.h
   * @brief   Position loop for the pitch and yaw GM6020 joints.
   *
-  * The loop runs from a 1 kHz task and produces GM6020 voltage commands. The
-  * friction wheels are deliberately held at zero here: this file exists to get
-  * the two gimbal joints moving under feedback, nothing else.
+  * The 1 kHz task reports diagnostic status and can test one standalone
+  * gimbal axis at a time with a bounded trajectory.
   *
   * Angle errors are handled in raw encoder counts (8192 per revolution), which
   * keeps the wrap-around arithmetic exact. Convert with MOTOR_DEG_PER_COUNT when
@@ -22,9 +21,7 @@ extern "C" {
 
 #include <stdint.h>
 
-/* One axis of a position loop. The derivative term is computed from the error
-   rather than from the measurement, which is adequate here because the setpoint
-   moves slowly compared with the 1 kHz sample rate. */
+/* One position loop, in encoder counts, seconds and raw motor command units. */
 typedef struct
 {
     float   kp;
@@ -33,15 +30,14 @@ typedef struct
     float   out_limit;    /* symmetric clamp on the command              */
     float   integ_limit;  /* symmetric clamp on the integrator           */
     float   integ;        /* integrator state                            */
-    float   prev_err;     /* previous error, for the derivative term     */
-    float   d_state;      /* low-pass filtered derivative                */
-    uint8_t seeded;       /* 0 until prev_err holds a real sample        */
+    float   d_state;      /* filtered measured speed, in counts/s        */
+    float   output;       /* previous rate-limited command               */
 } pid_t;
 
 void  PID_Init(pid_t *p, float kp, float ki, float kd,
                float out_limit, float integ_limit);
 void  PID_Reset(pid_t *p);
-float PID_Update(pid_t *p, float err, float dt);
+float PID_Update(pid_t *p, float err, float measured_rate, float dt);
 
 /* Read-only status snapshot, published by the control task. */
 #define CTRL_STATUS_PITCH_ONLINE  0x01U
@@ -51,7 +47,7 @@ float PID_Update(pid_t *p, float err, float dt);
 
 uint8_t Ctrl_GetStatus(void);
 
-/* Initializes the loops. The control task captures encoder centers later. */
+/* Initializes the controller. The bench test captures its origin later. */
 void  Ctrl_Init(void);
 void  Ctrl_Task(void *argument);
 

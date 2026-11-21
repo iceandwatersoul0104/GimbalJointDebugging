@@ -166,16 +166,27 @@ static bool drive_wheels(float heading, float forward, float left, float turn,
         const float measured = (float)speed[i];
         const float error = target[i] - measured;
         pid_t *pid = &s_wheel_pid[i];
+        float output;
         uint16_t command;
 
-        /* Keep the hard overspeed guard above the low-speed command range. */
-        if (measured * pid->output > 0.0f &&
-            fabsf(measured) > CHASSIS_MAX_ROTOR_RPM + CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM)
-        {
-            PID_Reset(pid);
-        }
-        command = (uint16_t)(int16_t)PID_UpdateWithRelease(
+        output = PID_UpdateWithRelease(
             pid, error, 0.0f, CONTROL_DT, CHASSIS_WHEEL_CURRENT_RELEASE_RATE);
+
+        /* Taper only accelerating current above the command range. Keep the
+           integrator so the loop can resume without a new breakaway ramp. */
+        if (measured * output > 0.0f && fabsf(measured) > CHASSIS_MAX_ROTOR_RPM)
+        {
+            const float remaining = CHASSIS_MAX_ROTOR_RPM +
+                                    CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM - fabsf(measured);
+            const float limit = (remaining > 0.0f) ?
+                CHASSIS_MAX_CURRENT * remaining / CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM : 0.0f;
+            if (fabsf(output) > limit)
+            {
+                output = (output > 0.0f) ? limit : -limit;
+                pid->output = output;
+            }
+        }
+        command = (uint16_t)(int16_t)output;
         current[slot] = (uint8_t)(command >> 8U);
         current[slot + 1U] = (uint8_t)command;
     }

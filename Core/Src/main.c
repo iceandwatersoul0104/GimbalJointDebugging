@@ -26,6 +26,8 @@
 #include "bsp_can.h"
 #include "motor.h"
 #include "ctrl.h"
+#include "chassis_control.h"
+#include "chassis_link.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -35,6 +37,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define CAN2_BENCH_ENABLE 0U
 
 /* USER CODE END PD */
 
@@ -73,6 +76,12 @@ static const osThreadAttr_t ctrlTask_attributes = {
   .name = "Ctrl",
   .stack_size = 512 * 4,
   .priority = (osPriority_t)40,
+};
+
+static const osThreadAttr_t chassisTask_attributes = {
+  .name = "Chassis",
+  .stack_size = 512 * 4,
+  .priority = osPriorityAboveNormal,
 };
 
 /* Slot scan for identifying which 0x1FF byte pair reaches which physical motor.
@@ -148,10 +157,12 @@ int main(void)
   MX_GPIO_Init();
   MX_FDCAN2_Init();
   /* USER CODE BEGIN 2 */
-  /* Power rails: MX_GPIO_Init already drives PC13/PC14/PC15 high.
-     CAN2 filters and HAL_FDCAN_Start live inside MX_FDCAN2_Init. */
-  Motor_Init();
-  Ctrl_Init();
+  if (CAN2_BENCH_ENABLE != 0U)
+  {
+    Motor_Init();
+    Ctrl_Init();
+  }
+  ChassisLink_Init();
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -173,7 +184,10 @@ int main(void)
   /* Creates can2_rx_queue and enables the FIFO0 new-message interrupt.
      This must run after osKernelInitialize(), because the queue comes out of
      the FreeRTOS heap. */
-  (void)BSP_CAN2_Start();
+  if (CAN2_BENCH_ENABLE != 0U)
+  {
+    (void)BSP_CAN2_Start();
+  }
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
@@ -181,11 +195,18 @@ int main(void)
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  canRxTaskHandle = osThreadNew(CanRxTask, NULL, &canRxTask_attributes);
-  ctrlTaskHandle  = osThreadNew(Ctrl_Task, NULL, &ctrlTask_attributes);
+  if (CAN2_BENCH_ENABLE != 0U)
+  {
+    canRxTaskHandle = osThreadNew(CanRxTask, NULL, &canRxTask_attributes);
+    ctrlTaskHandle  = osThreadNew(Ctrl_Task, NULL, &ctrlTask_attributes);
 #if (MOTOR_ID_TEST_ENABLE != 0)
-  motorIdTestTaskHandle = osThreadNew(MotorIdTestTask, NULL, &motorIdTestTask_attributes);
+    motorIdTestTaskHandle = osThreadNew(MotorIdTestTask, NULL, &motorIdTestTask_attributes);
 #endif
+  }
+  if (osThreadNew(ChassisControl_Task, NULL, &chassisTask_attributes) == NULL)
+  {
+    Error_Handler();
+  }
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -278,6 +299,7 @@ static void MX_FDCAN2_Init(void)
 {
 
   /* USER CODE BEGIN FDCAN2_Init 0 */
+#if CAN2_BENCH_ENABLE != 0U
   /* FDCAN kernel clock must be HSE (24MHz). PLL1Q runs at 137.5MHz, which is
      137.5 time quanta per 1Mbps bit and therefore cannot be divided exactly. */
   __HAL_RCC_FDCAN_CONFIG(RCC_FDCANCLKSOURCE_HSE);
@@ -384,6 +406,7 @@ static void MX_FDCAN2_Init(void)
   {
     Error_Handler();
   }
+#endif
   /* USER CODE END FDCAN2_Init 2 */
 
 }

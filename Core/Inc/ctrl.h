@@ -21,7 +21,7 @@ extern "C" {
 
 #include <stdint.h>
 
-/* One position loop, in encoder counts, seconds and raw motor command units. */
+/* One PID loop. Use consistent units for each controller's error and feedback. */
 typedef struct
 {
     float   kp;
@@ -30,7 +30,7 @@ typedef struct
     float   out_limit;    /* symmetric clamp on the command              */
     float   integ_limit;  /* symmetric clamp on the integrator           */
     float   integ;        /* integrator state                            */
-    float   d_state;      /* filtered measured speed, in counts/s        */
+    float   d_state;      /* filtered measured rate                      */
     float   output;       /* previous rate-limited command               */
 } pid_t;
 

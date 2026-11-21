@@ -11,7 +11,13 @@
 | 请求 | 响应 | 含义 |
 | --- | --- | --- |
 | `PING\n` | `PONG 1\n` | 连通性与协议版本 |
-| `STATUS\n` | `STATUS 1 XX\n` | `XX` 是两位大写十六进制状态字 |
+| `STATUS\n` | `STATUS 1 XX\n` | CAN2 台架状态。底盘构建关闭 CAN2 台架，返回 `00` |
+| `RC\n` | `RC 1 READY ONLINE HIGH LOW CH0 CH1 CH2 CH3 OK BAD\n` | PD02 上的 DBUS 状态 |
+| `CAN1\n` | `CAN1 1 READY BUSOFF [ID:COUNT:AGE:DATA ...]\n` | CAN1 上最多 16 个标准数据帧 ID 的最近记录 |
+
+`RC` 的字段均为十进制。`READY` 表示串口初始化成功，`ONLINE` 表示最近收到有效帧且未超时。`HIGH` 和 `LOW` 是遥控帧内两个拨杆的原始值，`CH0` 至 `CH3` 是以 0 为中心的摇杆值。`OK` 和 `BAD` 是自启动以来的有效帧及接收错误计数。掉线时保留最后一次有效读数，以 `ONLINE` 判断其是否可用。
+
+`CAN1` 的 `READY` 表示 CAN1 初始化成功，`BUSOFF` 为 1 表示 CAN1 初始化失败或总线处于 Bus-Off。`ID` 和 `DATA` 用大写十六进制表示，`COUNT` 为该 ID 的接收次数，`AGE` 为距最近一帧的毫秒数。收到的帧为空时，响应只含 `CAN1 1 READY BUSOFF`。
 
 | 位掩码 | 含义 |
 | --- | --- |
@@ -40,4 +46,4 @@ with serial.Serial("COM5", 115200, timeout=1, write_timeout=1) as port:
     flags = int(reply[len(version_prefix):-1], 16)
 ```
 
-默认构建关闭台架动作，控制任务持续发送零指令。USB 接口只提供握手和状态查询。状态表示 STM32 侧收到反馈或请求零输出，实机停转取决于驱动器和总线状态。
+底盘构建默认只采集反馈，不发电机电流指令。USB 接口只提供握手和状态查询。底盘配置见 [CAN1 底盘联调](CHASSIS.md)。

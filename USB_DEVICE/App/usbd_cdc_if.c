@@ -22,7 +22,9 @@
 #include "usbd_cdc_if.h"
 
 /* USER CODE BEGIN INCLUDE */
+#include <stdio.h>
 #include <string.h>
+#include "chassis_link.h"
 #include "ctrl.h"
 
 /* USER CODE END INCLUDE */
@@ -345,6 +347,67 @@ static int8_t CDC_TransmitCplt_HS(uint8_t *Buf, uint32_t *Len, uint8_t epnum)
 }
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_IMPLEMENTATION */
+static uint8_t Cdc_ReplyToRemote(void)
+{
+  ChassisRemote_t remote;
+  int length;
+
+  ChassisLink_GetRemote(&remote);
+  length = snprintf((char *)UserTxBufferHS, sizeof(UserTxBufferHS),
+                   "RC 1 %u %u %u %u %d %d %d %d %lu %lu\n",
+                   (unsigned)((ChassisLink_GetReady() & CHASSIS_LINK_REMOTE_READY) != 0U),
+                   (unsigned)remote.online, (unsigned)remote.switch_high,
+                   (unsigned)remote.switch_low, (int)remote.channels[0],
+                   (int)remote.channels[1], (int)remote.channels[2],
+                   (int)remote.channels[3], (unsigned long)remote.frames,
+                   (unsigned long)remote.rejected);
+  if (length < 0 || (size_t)length >= sizeof(UserTxBufferHS))
+  {
+    return USBD_FAIL;
+  }
+  return CDC_Transmit_HS(UserTxBufferHS, (uint16_t)length);
+}
+
+static uint8_t Cdc_ReplyToCan1(void)
+{
+  static const char hex[] = "0123456789ABCDEF";
+  static ChassisCanFrame_t nodes[CHASSIS_CAN_NODES];
+  const uint8_t count = ChassisLink_GetCanNodes(nodes);
+  const uint32_t now = HAL_GetTick();
+  int length;
+  uint8_t i;
+
+  length = snprintf((char *)UserTxBufferHS, sizeof(UserTxBufferHS), "CAN1 1 %u %u",
+                    (unsigned)((ChassisLink_GetReady() & CHASSIS_LINK_CAN_READY) != 0U),
+                    (unsigned)ChassisLink_CanBusOff());
+  if (length < 0 || (size_t)length >= sizeof(UserTxBufferHS))
+  {
+    return USBD_FAIL;
+  }
+  for (i = 0U; i < count; ++i)
+  {
+    const ChassisCanFrame_t *node = &nodes[i];
+    const size_t space = sizeof(UserTxBufferHS) - (size_t)length;
+    uint8_t byte;
+    const int written = snprintf((char *)&UserTxBufferHS[length], space, " %03X:%lu:%lu:",
+                                 (unsigned)node->id, (unsigned long)node->frames,
+                                 (unsigned long)(now - node->last_tick));
+
+    if (written < 0 || (size_t)written + 2U * node->len + 1U >= space)
+    {
+      return USBD_FAIL;
+    }
+    length += written;
+    for (byte = 0U; byte < node->len; ++byte)
+    {
+      UserTxBufferHS[length++] = (uint8_t)hex[node->data[byte] >> 4U];
+      UserTxBufferHS[length++] = (uint8_t)hex[node->data[byte] & 0x0FU];
+    }
+  }
+  UserTxBufferHS[length++] = '\n';
+  return CDC_Transmit_HS(UserTxBufferHS, (uint16_t)length);
+}
+
 static uint8_t Cdc_ReplyToLine(void)
 {
   static const char hex[] = "0123456789ABCDEF";
@@ -365,6 +428,14 @@ static uint8_t Cdc_ReplyToLine(void)
     {
       memcpy(UserTxBufferHS, "PONG 1\n", sizeof("PONG 1\n") - 1U);
       return CDC_Transmit_HS(UserTxBufferHS, sizeof("PONG 1\n") - 1U);
+    }
+    if (length == sizeof("RC") - 1U && memcmp(s_line, "RC", length) == 0)
+    {
+      return Cdc_ReplyToRemote();
+    }
+    if (length == sizeof("CAN1") - 1U && memcmp(s_line, "CAN1", length) == 0)
+    {
+      return Cdc_ReplyToCan1();
     }
     if ((length == sizeof("STATUS") - 1U) && (memcmp(s_line, "STATUS", length) == 0))
     {

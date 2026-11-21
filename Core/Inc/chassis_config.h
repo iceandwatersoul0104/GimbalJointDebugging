@@ -38,7 +38,7 @@
 
 /* Initial bench parameters. RPM is the C620 speed feedback before reduction.
    Command units are raw C620 current units. */
-#define CHASSIS_MAX_ROTOR_RPM 600.0f
+#define CHASSIS_MAX_ROTOR_RPM 900.0f
 #define CHASSIS_MAX_CURRENT 3400.0f
 #define CHASSIS_WHEEL_KP 2.0f
 /* At standstill, Ki times the speed limit must stay below the 2200 units/s slew. */

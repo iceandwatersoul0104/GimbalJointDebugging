@@ -10,7 +10,6 @@
 #define WHEEL_COUNT 4U
 #define C620_FEEDBACK_BASE 0x200U
 #define ENCODER_COUNTS 8192U
-#define DM_POSITION_RADIANS_PER_COUNT (2.0f * CHASSIS_YAW_POSITION_MAX_RAD / 65535.0f)
 #define CONTROL_PERIOD_MS 1U
 #define CONTROL_DT (0.001f * CONTROL_PERIOD_MS)
 
@@ -25,16 +24,12 @@ typedef struct
 static const WheelConfig_t s_wheels[WHEEL_COUNT] = CHASSIS_WHEEL_MAP;
 static pid_t s_wheel_pid[WHEEL_COUNT];
 
-static bool hardware_mapping_valid(uint8_t mode_switch, uint16_t yaw_id,
-                                   uint32_t yaw_forward, int8_t yaw_sign)
+static bool hardware_mapping_valid(uint8_t mode_switch)
 {
     uint8_t seen = 0U;
     uint8_t i;
 
-    if ((mode_switch != 1U && mode_switch != 2U) ||
-        (yaw_id >= 0x200U && yaw_id <= 0x204U) || yaw_id >= 0x7FFU ||
-        yaw_forward > UINT16_MAX ||
-        (yaw_sign != -1 && yaw_sign != 1))
+    if (mode_switch != 1U && mode_switch != 2U)
     {
         return false;
     }
@@ -87,21 +82,16 @@ static bool motor_feedback(uint16_t id, uint32_t now, ChassisCanFrame_t *frame)
            read_be16(frame->data) < ENCODER_COUNTS;
 }
 
-static bool chassis_feedback(float *heading, int16_t speed[WHEEL_COUNT])
+static bool read_wheel_speeds(int16_t speed[WHEEL_COUNT])
 {
     ChassisCanFrame_t frame;
-    ChassisYawFeedback_t yaw;
     const uint32_t now = HAL_GetTick();
     uint8_t i;
-    int32_t angle;
 
-    if (ChassisLink_CanBusOff() != 0U ||
-        ChassisLink_GetYaw(&yaw) == 0U || yaw.status > 1U)
+    if (ChassisLink_CanBusOff() != 0U)
     {
         return false;
     }
-    angle = (int32_t)yaw.position_raw - (int32_t)CHASSIS_YAW_FORWARD_RAW;
-    *heading = (float)(angle * CHASSIS_YAW_SIGN) * DM_POSITION_RADIANS_PER_COUNT;
 
     for (i = 0U; i < WHEEL_COUNT; ++i)
     {
@@ -114,20 +104,15 @@ static bool chassis_feedback(float *heading, int16_t speed[WHEEL_COUNT])
     return true;
 }
 
-static void mix_wheels(float heading, float forward, float left, float turn,
-                       float target[WHEEL_COUNT])
+static void mix_wheels(float forward, float left, float turn, float target[WHEEL_COUNT])
 {
-    const float c = cosf(heading);
-    const float s = sinf(heading);
-    const float x = c * forward - s * left;
-    const float y = s * forward + c * left;
     float scale = 1.0f;
     uint8_t i;
 
     for (i = 0U; i < WHEEL_COUNT; ++i)
     {
         const WheelConfig_t *wheel = &s_wheels[i];
-        const float mixed = wheel->forward * x + wheel->left * y + wheel->turn * turn;
+        const float mixed = wheel->forward * forward + wheel->left * left + wheel->turn * turn;
         target[i] = mixed;
         if (fabsf(mixed) > scale)
         {
@@ -152,14 +137,13 @@ static void stop_wheels(void)
     (void)ChassisLink_SendWheels(zero_current, 1U);
 }
 
-static bool drive_wheels(float heading, float forward, float left, float turn,
-                         const int16_t speed[WHEEL_COUNT])
+static bool drive_wheels(float forward, float left, float turn, const int16_t speed[WHEEL_COUNT])
 {
     uint8_t current[8];
     float target[WHEEL_COUNT];
     uint8_t i;
 
-    mix_wheels(heading, forward, left, turn, target);
+    mix_wheels(forward, left, turn, target);
     for (i = 0U; i < WHEEL_COUNT; ++i)
     {
         const uint8_t slot = 2U * (s_wheels[i].node - 1U);
@@ -185,7 +169,6 @@ static void control_cycle(bool *stop_seen, bool *armed)
 {
     ChassisRemote_t remote;
     uint8_t mode;
-    float heading;
     int16_t speeds[WHEEL_COUNT];
     float forward, left, turn;
 
@@ -201,7 +184,7 @@ static void control_cycle(bool *stop_seen, bool *armed)
         *stop_seen = true;
         *armed = false;
     }
-    else if (!chassis_feedback(&heading, speeds))
+    else if (!read_wheel_speeds(speeds))
     {
         *stop_seen = false;
         *armed = false;
@@ -218,7 +201,7 @@ static void control_cycle(bool *stop_seen, bool *armed)
         }
         else if (*armed)
         {
-            if (drive_wheels(heading, forward, left, turn, speeds))
+            if (drive_wheels(forward, left, turn, speeds))
             {
                 return;
             }
@@ -231,9 +214,7 @@ static void control_cycle(bool *stop_seen, bool *armed)
 
 void ChassisControl_Task(void *argument)
 {
-    const bool configured = CHASSIS_DRIVE_ENABLE == 1U &&
-        hardware_mapping_valid(CHASSIS_MODE_SWITCH, CHASSIS_YAW_FEEDBACK_ID,
-                               CHASSIS_YAW_FORWARD_RAW, CHASSIS_YAW_SIGN);
+    const bool configured = CHASSIS_DRIVE_ENABLE == 1U && hardware_mapping_valid(CHASSIS_MODE_SWITCH);
     uint32_t deadline = osKernelGetTickCount();
     uint32_t last_yaw_request = HAL_GetTick() - CHASSIS_YAW_QUERY_MS;
     bool stop_seen = false;

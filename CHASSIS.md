@@ -22,8 +22,8 @@ GPS/ATTI 拨杆暂未分配。遥控超过 100 ms 无有效帧、任一轮或大
 
 1. 用 USB 串口发送 `RC`（以换行结束），依次拨到 HL、CL、OFF。实车已确认 CL 对应 `HIGH=3`，固件使用这一字段。可用同一个命令查看三个摇杆的通道、符号和回中值。
 2. `CHASSIS_WHEEL_MAP` 来自 ARBATOS SENTINEL-M 的麦克纳姆轮配置。左前、右前、左后、右后电调编号依次为 2、1、3、4，实车可通过 `CAN1` 对照反馈和轮位。四个电调使用共用电流帧 `0x200`，反馈为 `0x201–0x204`。
-3. 大 Yaw 配置为达妙 DM-J8006-2EC V1.1、电机 ID 5。固件发送只读状态请求，实车回复的反馈 ID 是 `0x005`，对准车头时读数为 `41098`，向车体左侧转动时读数增大。`YAW` 可查看状态及 16 位位置值。低速测试使用 ARBATOS 型号配置的 `PMAX=12.5 rad`。
+3. 大 Yaw 配置为达妙 DM-J8006-2EC V1.1、电机 ID 5。固件发送只读状态请求，实车回复的反馈 ID 是 `0x005`，重新对准车头时读数为 `39772`，向车体左侧转动时读数增大。`YAW` 可查看状态及 16 位位置值。低速测试使用 ARBATOS 型号配置的 `PMAX=12.5 rad`。
 
-四轮速度环以 1 kHz 运行，使用工程现有 PID 的 P 和 I 项。架空测试的目标转速上限为 600 转子 RPM，电流指令上限为 1,100 原始单位。合成的四轮速度按同一比例限幅，以保留平移和转动比例。大 Yaw 仅提供方向反馈。
+四个速度环共用 P、I 参数，各自接收对应轮子的转速反馈，以 1 kHz 运行。架空测试的目标转速上限为 600 转子 RPM，电流指令上限为 1,100 原始单位。实测速度明显高于目标且电流还在同向驱动时，立即撤掉那一路的加速电流。合成的四轮速度按同一比例限幅，以保留平移和转动比例。大 Yaw 偏离车头时，纯前推可能需要两组不同的轮速。
 
 [ARBATOS SENTINEL-M](https://github.com/iceandwatersoul0104/ARBATOS/tree/f1d743115e9ae7632c9179cc0cf0d24e72262393/Robotconfig/SENTINEL-M) · [达妙 DM-J8006-2EC 手册](https://f.foxtech.com/manual/DM-J8006-2EC-V1.1.pdf) · [RoboMaster C620 手册](https://cdn-hz.robomaster.com/robomasters/public/document/RoboMaster%20C620%20Brushless%20DC%20Motor%20Speed%20Controller%20V1.0.pdf)

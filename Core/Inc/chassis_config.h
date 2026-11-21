@@ -11,7 +11,7 @@
 /* DM J8006-2EC V1.1. The motor ID and CAN feedback arbitration ID are separate. */
 #define CHASSIS_YAW_MOTOR_ID 5U
 #define CHASSIS_YAW_FEEDBACK_ID 0x005U     /* Measured on this chassis. */
-#define CHASSIS_YAW_FORWARD_RAW 41098UL    /* Measured facing the chassis front. */
+#define CHASSIS_YAW_FORWARD_RAW 39772UL    /* Measured after aligning with the chassis front. */
 #define CHASSIS_YAW_POSITION_MAX_RAD 12.5f /* ARBATOS model value. */
 #define CHASSIS_YAW_SIGN 1                 /* Measured: counts increase toward chassis left. */
 #define CHASSIS_YAW_QUERY_MS 10U
@@ -44,6 +44,7 @@
 /* At standstill, Ki * 600 RPM must stay below the PID's 2200 units/s slew. */
 #define CHASSIS_WHEEL_KI 2.0f
 #define CHASSIS_WHEEL_I_LIMIT 1000.0f
+#define CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM 90.0f
 #define CHASSIS_STICK_DEADZONE 25
 
 #endif

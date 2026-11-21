@@ -163,9 +163,18 @@ static bool drive_wheels(float heading, float forward, float left, float turn,
     for (i = 0U; i < WHEEL_COUNT; ++i)
     {
         const uint8_t slot = 2U * (s_wheels[i].node - 1U);
-        const float error = target[i] - (float)speed[i];
-        const uint16_t command = (uint16_t)(int16_t)PID_Update(&s_wheel_pid[i], error,
-                                                            0.0f, CONTROL_DT);
+        const float measured = (float)speed[i];
+        const float error = target[i] - measured;
+        pid_t *pid = &s_wheel_pid[i];
+        uint16_t command;
+
+        /* Release drive current when a wheel breaks free above its target. */
+        if (measured * pid->output > 0.0f &&
+            fabsf(measured) > fabsf(target[i]) + CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM)
+        {
+            PID_Reset(pid);
+        }
+        command = (uint16_t)(int16_t)PID_Update(pid, error, 0.0f, CONTROL_DT);
         current[slot] = (uint8_t)(command >> 8U);
         current[slot + 1U] = (uint8_t)command;
     }

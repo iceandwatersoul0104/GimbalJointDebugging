@@ -100,8 +100,8 @@ void PID_Reset(pid_t *p)
     p->output = 0.0f;
 }
 
-float PID_UpdateWithRelease(pid_t *p, float err, float measured_rate, float dt,
-                            float release_per_second)
+float PID_UpdateWithFeedforward(pid_t *p, float err, float measured_rate, float dt,
+                                float feedforward, float release_per_second)
 {
     float step, release_step, low, high, base, next_i, next_output;
 
@@ -113,7 +113,7 @@ float PID_UpdateWithRelease(pid_t *p, float err, float measured_rate, float dt,
     /* Differentiate the measurement via encoder speed. Setpoint changes do
        not create derivative spikes. */
     p->d_state += (dt / (CTRL_D_TAU_SECONDS + dt)) * (measured_rate - p->d_state);
-    base = p->kp * err - p->kd * p->d_state;
+    base = feedforward + p->kp * err - p->kd * p->d_state;
 
     step = CTRL_SLEW_PER_SECOND * dt;
     release_step = release_per_second * dt;
@@ -149,7 +149,7 @@ float PID_UpdateWithRelease(pid_t *p, float err, float measured_rate, float dt,
 
 float PID_Update(pid_t *p, float err, float measured_rate, float dt)
 {
-    return PID_UpdateWithRelease(p, err, measured_rate, dt, CTRL_SLEW_PER_SECOND);
+    return PID_UpdateWithFeedforward(p, err, measured_rate, dt, 0.0f, CTRL_SLEW_PER_SECOND);
 }
 
 /* Only called with the difference of two single-turn encoder samples. */

@@ -165,12 +165,17 @@ static bool drive_wheels(float heading, float forward, float left, float turn,
         const uint8_t slot = 2U * (s_wheels[i].node - 1U);
         const float measured = (float)speed[i];
         const float error = target[i] - measured;
+        const float magnitude = fabsf(target[i]);
+        const float feedforward_scale = (magnitude > CHASSIS_WHEEL_FEEDFORWARD_FULL_RPM) ?
+            magnitude : CHASSIS_WHEEL_FEEDFORWARD_FULL_RPM;
+        const float feedforward = CHASSIS_WHEEL_FEEDFORWARD_CURRENT * target[i] /
+                                  feedforward_scale;
         pid_t *pid = &s_wheel_pid[i];
         float output;
         uint16_t command;
 
-        output = PID_UpdateWithRelease(
-            pid, error, 0.0f, CONTROL_DT, CHASSIS_WHEEL_CURRENT_RELEASE_RATE);
+        output = PID_UpdateWithFeedforward(
+            pid, error, 0.0f, CONTROL_DT, feedforward, CHASSIS_WHEEL_CURRENT_RELEASE_RATE);
 
         /* Taper only accelerating current above the command range. Keep the
            integrator so the loop can resume without a new breakaway ramp. */

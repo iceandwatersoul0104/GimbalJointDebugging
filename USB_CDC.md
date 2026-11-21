@@ -14,10 +14,13 @@
 | `STATUS\n` | `STATUS 1 XX\n` | CAN2 台架状态。底盘构建关闭 CAN2 台架，返回 `00` |
 | `RC\n` | `RC 1 READY ONLINE HIGH LOW CH0 CH1 CH2 CH3 OK BAD\n` | PD02 上的 DBUS 状态 |
 | `CAN1\n` | `CAN1 1 READY BUSOFF [ID:COUNT:AGE:DATA ...]\n` | CAN1 上最多 16 个标准数据帧 ID 的最近记录 |
+| `YAW\n` | `YAW 1 1 ID STATE POS\n` 或 `YAW 1 0\n` | 大 Yaw 的新鲜达妙位置反馈 |
 
 `RC` 的字段均为十进制。`READY` 表示串口初始化成功，`ONLINE` 表示最近收到有效帧且未超时。`HIGH` 和 `LOW` 是遥控帧内两个拨杆的原始值，`CH0` 至 `CH3` 是以 0 为中心的摇杆值。`OK` 和 `BAD` 是自启动以来的有效帧及接收错误计数。掉线时保留最后一次有效读数，以 `ONLINE` 判断其是否可用。
 
 `CAN1` 的 `READY` 表示 CAN1 初始化成功，`BUSOFF` 为 1 表示 CAN1 初始化失败或总线处于 Bus-Off。`ID` 和 `DATA` 用大写十六进制表示，`COUNT` 为该 ID 的接收次数，`AGE` 为距最近一帧的毫秒数。收到的帧为空时，响应只含 `CAN1 1 READY BUSOFF`。
+
+`YAW` 的 `ID` 是十六进制反馈帧 ID。`STATE` 和 `POS` 是十进制驱动状态及原始 16 位位置值。反馈 ID 未配置时，只在识别出一个匹配的候选帧时报告读数。
 
 | 位掩码 | 含义 |
 | --- | --- |
@@ -46,4 +49,4 @@ with serial.Serial("COM5", 115200, timeout=1, write_timeout=1) as port:
     flags = int(reply[len(version_prefix):-1], 16)
 ```
 
-底盘构建默认只采集反馈，不发电机电流指令。USB 接口只提供握手和状态查询。底盘配置见 [CAN1 底盘联调](CHASSIS.md)。
+USB 接口提供握手和状态查询。底盘的输出权限由本地遥控模式和电机反馈决定。底盘配置见 [CAN1 底盘联调](CHASSIS.md)。

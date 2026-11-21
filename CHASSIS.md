@@ -1,6 +1,6 @@
 # CAN1 四轮底盘
 
-这个构建启用 CAN1 和 PD02 的 DBUS 接收，关闭 CAN2 台架。初始配置 `CHASSIS_DRIVE_ENABLE=0` 时，CAN1 接收标准数据帧并参与 CAN 应答，固件不发电机电流指令。USB-C 可用 `RC` 和 `CAN1` 查询读数。详见 [USB 诊断协议](USB_CDC.md)。
+这个构建启用 CAN1 和 PD02 的 DBUS 接收，关闭 CAN2 台架。当前配置用于架空四轮的低速遥控测试。`CHASSIS_DRIVE_ENABLE=0` 时仅采集反馈及查询大 Yaw 状态。USB-C 可用 `RC`、`CAN1` 和 `YAW` 查询读数。详见 [USB 诊断协议](USB_CDC.md)。
 
 ## 遥控方式
 
@@ -14,15 +14,16 @@
 | CL | 正常模式。观察到一次 HL 或 OFF 且摇杆回中后才允许驱动 |
 | HL、OFF | 退出驱动，清除四轮调速器的状态并请求零电流 |
 
+CL 下摇杆回中时也会撤掉四轮电流并清除速度环积分。
+
 GPS/ATTI 拨杆暂未分配。遥控超过 100 ms 无有效帧、任一轮或大 Yaw 超过 50 ms 无反馈、CAN 进入 Bus-Off 时，控制器退出驱动。恢复后先切至 HL 或 OFF，再在摇杆中立时切回 CL。若 CAN 处于 Bus-Off，恢复总线后复位控制板。零电流让驱动器撤去输出，轮子可能继续滑行。
 
 ## 读出实车配置
 
-1. 用 USB 串口发送 `RC`（以换行结束），依次拨到 HL、CL、OFF。确认 CL 的读数为 3，并记录随它变化的是 `HIGH` 还是 `LOW`。查看三个摇杆轴移动时对应通道、符号和回中值。
-2. 给 CAN1 上的电调和大 Yaw 反馈上电，通过 `CAN1` 查看 ID 和帧。确认实物电调型号并把四个轮位与 ID 一一对应。如果需要逐个确认 ID，断电后变更接线，每次只接一个待识别的电调。M3508 P19 是电机型号，CAN 协议由电调决定。
-3. 确认大 Yaw 编码器的报文格式、相对轮组的安装方向和零位。在大 Yaw 朝向车头时记下编码器值，再观察向左转动时计数的变化方向。当前实现支持独立大 Yaw 的 DJI GM6020 格式反馈，标准帧 ID 为 `0x205–0x20B`，头两字节为 0–8191 的单圈计数。
-4. 根据实际全向轮的排列，填写左前、右前、左后、右后四行系数。每行由 C620 电调号和三个带符号的系数组成，依次对应车体前进、左移和左转时该轮所需的转速比例。只有确认 C620 的四个电调号分别为 1–4，且拨杆、大 Yaw、轮位和系数均已核对后，才打开 `CHASSIS_DRIVE_ENABLE`。四个电调使用共用电流帧 `0x200`，反馈为 `0x201–0x204`。
+1. 用 USB 串口发送 `RC`（以换行结束），依次拨到 HL、CL、OFF。实车已确认 CL 对应 `HIGH=3`，固件使用这一字段。可用同一个命令查看三个摇杆的通道、符号和回中值。
+2. `CHASSIS_WHEEL_MAP` 来自 ARBATOS SENTINEL-M 的麦克纳姆轮配置。左前、右前、左后、右后电调编号依次为 2、1、3、4，实车可通过 `CAN1` 对照反馈和轮位。四个电调使用共用电流帧 `0x200`，反馈为 `0x201–0x204`。
+3. 大 Yaw 配置为达妙 DM-J8006-2EC V1.1、电机 ID 5。固件发送只读状态请求，实车回复的反馈 ID 是 `0x005`，对准车头时读数为 `41098`，向车体左侧转动时读数增大。`YAW` 可查看状态及 16 位位置值。低速测试使用 ARBATOS 型号配置的 `PMAX=12.5 rad`。
 
-四轮速度环以 1 kHz 运行，使用工程现有 PID，初版只用 P 和 I 项。目标转速用 C620 回传的电机转子 RPM，限速为 1,500 RPM。合成的四轮速度按同一比例限幅，以保留平移和转动比例。大 Yaw 仅提供方向反馈。
+四轮速度环以 1 kHz 运行，使用工程现有 PID 的 P 和 I 项。架空测试的目标转速上限为 600 转子 RPM，电流指令上限为 1,100 原始单位。合成的四轮速度按同一比例限幅，以保留平移和转动比例。大 Yaw 仅提供方向反馈。
 
-[DJI DT7 与 DR16 手册](https://dl.djicdn.com/downloads/dt7/en/DT7%26DR16_RC_System_User_Manual_v2.00_en.pdf) · [RoboMaster C620 手册](https://cdn-hz.robomaster.com/robomasters/public/document/RoboMaster%20C620%20Brushless%20DC%20Motor%20Speed%20Controller%20V1.0.pdf)
+[ARBATOS SENTINEL-M](https://github.com/iceandwatersoul0104/ARBATOS/tree/f1d743115e9ae7632c9179cc0cf0d24e72262393/Robotconfig/SENTINEL-M) · [达妙 DM-J8006-2EC 手册](https://f.foxtech.com/manual/DM-J8006-2EC-V1.1.pdf) · [RoboMaster C620 手册](https://cdn-hz.robomaster.com/robomasters/public/document/RoboMaster%20C620%20Brushless%20DC%20Motor%20Speed%20Controller%20V1.0.pdf)

@@ -30,6 +30,13 @@ typedef struct
     uint32_t last_tick;
 } ChassisCanFrame_t;
 
+typedef struct
+{
+    uint16_t feedback_id;
+    uint16_t position_raw;
+    uint8_t status;
+} ChassisYawFeedback_t;
+
 void ChassisLink_Init(void);
 void ChassisLink_PollCan(void);
 void ChassisLink_UartIrq(void);
@@ -39,6 +46,8 @@ uint8_t ChassisLink_DecodeRemote(const uint8_t *data, uint16_t len, ChassisRemot
 void ChassisLink_GetRemote(ChassisRemote_t *out);
 uint8_t ChassisLink_GetCanNodes(ChassisCanFrame_t out[CHASSIS_CAN_NODES]);
 uint8_t ChassisLink_FindCanNode(uint16_t id, ChassisCanFrame_t *out);
+uint8_t ChassisLink_GetYaw(ChassisYawFeedback_t *out);
+void ChassisLink_RequestYaw(void);
 uint8_t ChassisLink_GetReady(void);
 uint8_t ChassisLink_CanBusOff(void);
 

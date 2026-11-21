@@ -347,6 +347,26 @@ static int8_t CDC_TransmitCplt_HS(uint8_t *Buf, uint32_t *Len, uint8_t epnum)
 }
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_IMPLEMENTATION */
+static uint8_t Cdc_ReplyToYaw(void)
+{
+  ChassisYawFeedback_t yaw;
+  int length;
+
+  if (ChassisLink_GetYaw(&yaw) == 0U)
+  {
+    memcpy(UserTxBufferHS, "YAW 1 0\n", sizeof("YAW 1 0\n") - 1U);
+    return CDC_Transmit_HS(UserTxBufferHS, sizeof("YAW 1 0\n") - 1U);
+  }
+  length = snprintf((char *)UserTxBufferHS, sizeof(UserTxBufferHS),
+                    "YAW 1 1 %03X %u %u\n", (unsigned)yaw.feedback_id,
+                    (unsigned)yaw.status, (unsigned)yaw.position_raw);
+  if (length < 0 || (size_t)length >= sizeof(UserTxBufferHS))
+  {
+    return USBD_FAIL;
+  }
+  return CDC_Transmit_HS(UserTxBufferHS, (uint16_t)length);
+}
+
 static uint8_t Cdc_ReplyToRemote(void)
 {
   ChassisRemote_t remote;
@@ -436,6 +456,10 @@ static uint8_t Cdc_ReplyToLine(void)
     if (length == sizeof("CAN1") - 1U && memcmp(s_line, "CAN1", length) == 0)
     {
       return Cdc_ReplyToCan1();
+    }
+    if (length == sizeof("YAW") - 1U && memcmp(s_line, "YAW", length) == 0)
+    {
+      return Cdc_ReplyToYaw();
     }
     if ((length == sizeof("STATUS") - 1U) && (memcmp(s_line, "STATUS", length) == 0))
     {

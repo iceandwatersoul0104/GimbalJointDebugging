@@ -1,12 +1,15 @@
 #include "chassis_link.h"
 
 #include <string.h>
+#include "chassis_config.h"
 #include "main.h"
 
 #define DBUS_FRAME_BYTES 18U
 #define DBUS_STICK_CENTER 1024
 #define CAN1_RX_FIFO_SIZE 32U
 #define C620_WHEEL_COMMAND_ID 0x200U
+#define DM_STATUS_REQUEST_ID 0x7FFU
+#define DM_STATUS_REQUEST_CODE 0xCCU
 
 static FDCAN_HandleTypeDef s_can;
 static UART_HandleTypeDef s_uart;
@@ -49,7 +52,7 @@ static uint8_t init_can(void)
     s_can.Init.MessageRAMOffset = 512U;
     s_can.Init.RxFifo0ElmtsNbr = CAN1_RX_FIFO_SIZE;
     s_can.Init.RxFifo0ElmtSize = FDCAN_DATA_BYTES_8;
-    s_can.Init.TxBuffersNbr = 1U;
+    s_can.Init.TxBuffersNbr = 2U;
     s_can.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
     s_can.Init.TxElmtSize = FDCAN_DATA_BYTES_8;
 
@@ -270,6 +273,57 @@ uint8_t ChassisLink_FindCanNode(uint16_t id, ChassisCanFrame_t *out)
         }
     }
     return 0U;
+}
+
+uint8_t ChassisLink_GetYaw(ChassisYawFeedback_t *out)
+{
+    const uint32_t now = HAL_GetTick();
+    uint8_t i, matches = 0U;
+
+    for (i = 0U; i < s_can_count; ++i)
+    {
+        const ChassisCanFrame_t *node = &s_can_nodes[i];
+        const uint8_t status = node->data[0] >> 4U;
+
+        if (node->len != 8U || now - node->last_tick >= CHASSIS_CAN_TIMEOUT_MS ||
+            (node->id >= 0x200U && node->id <= 0x204U) ||
+            node->id == DM_STATUS_REQUEST_ID ||
+            (CHASSIS_YAW_FEEDBACK_ID <= 0x7FFU && node->id != CHASSIS_YAW_FEEDBACK_ID) ||
+            (node->data[0] & 0x0FU) != (CHASSIS_YAW_MOTOR_ID & 0x0FU) ||
+            (status > 1U && (status < 8U || status > 14U)))
+        {
+            continue;
+        }
+        out->feedback_id = node->id;
+        out->status = status;
+        out->position_raw = (uint16_t)(((uint16_t)node->data[1] << 8U) | node->data[2]);
+        matches++;
+    }
+    return matches == 1U ? 1U : 0U;
+}
+
+void ChassisLink_RequestYaw(void)
+{
+    static const uint8_t request[8] = {
+        CHASSIS_YAW_MOTOR_ID & 0xFFU, CHASSIS_YAW_MOTOR_ID >> 8U, DM_STATUS_REQUEST_CODE
+    };
+    static const FDCAN_TxHeaderTypeDef header = {
+        .Identifier = DM_STATUS_REQUEST_ID,
+        .IdType = FDCAN_STANDARD_ID,
+        .TxFrameType = FDCAN_DATA_FRAME,
+        .DataLength = FDCAN_DLC_BYTES_8,
+        .ErrorStateIndicator = FDCAN_ESI_ACTIVE,
+        .BitRateSwitch = FDCAN_BRS_OFF,
+        .FDFormat = FDCAN_CLASSIC_CAN,
+        .TxEventFifoControl = FDCAN_NO_TX_EVENTS,
+    };
+
+    if (ChassisLink_CanBusOff() == 0U &&
+        HAL_FDCAN_IsTxBufferMessagePending(&s_can, FDCAN_TX_BUFFER1) == 0U &&
+        HAL_FDCAN_AddMessageToTxBuffer(&s_can, &header, request, FDCAN_TX_BUFFER1) == HAL_OK)
+    {
+        (void)HAL_FDCAN_EnableTxBufferRequest(&s_can, FDCAN_TX_BUFFER1);
+    }
 }
 
 uint8_t ChassisLink_GetReady(void)

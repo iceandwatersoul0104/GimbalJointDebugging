@@ -8,9 +8,12 @@
 /* 1 = upper two switch bits, 2 = lower two switch bits, 0 = unverified. */
 #define CHASSIS_MODE_SWITCH 1U           /* CL measured on the high DBUS switch field. */
 
-/* DM J8006-2EC V1.1 read-only diagnostics. */
+/* DM J8006-2EC V1.1. The motor ID and CAN feedback arbitration ID are separate. */
 #define CHASSIS_YAW_MOTOR_ID 5U
 #define CHASSIS_YAW_FEEDBACK_ID 0x005U     /* Measured on this chassis. */
+#define CHASSIS_YAW_FORWARD_RAW 39772UL    /* Measured after aligning with the chassis front. */
+#define CHASSIS_YAW_POSITION_MAX_RAD 12.5f /* ARBATOS model value. */
+#define CHASSIS_YAW_SIGN 1                 /* Measured: counts increase toward chassis left. */
 #define CHASSIS_YAW_QUERY_MS 10U
 
 /* Each row: C620 node number, forward gain, left gain, left-rotation gain.

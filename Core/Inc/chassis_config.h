@@ -1,7 +1,7 @@
 #ifndef CHASSIS_CONFIG_H
 #define CHASSIS_CONFIG_H
 
-/* Low-speed commissioning build for the raised chassis. Set 0 to collect
+/* Low-speed chassis commissioning build. Set 0 to collect
    CAN1 and DBUS diagnostics with wheel output inhibited. */
 #define CHASSIS_DRIVE_ENABLE 1U
 
@@ -39,11 +39,11 @@
 /* Initial bench parameters. RPM is the C620 speed feedback before reduction.
    Command units are raw C620 current units. */
 #define CHASSIS_MAX_ROTOR_RPM 600.0f
-#define CHASSIS_MAX_CURRENT 1100.0f
+#define CHASSIS_MAX_CURRENT 1800.0f
 #define CHASSIS_WHEEL_KP 1.0f
 /* At standstill, Ki * 600 RPM must stay below the PID's 2200 units/s slew. */
 #define CHASSIS_WHEEL_KI 2.0f
-#define CHASSIS_WHEEL_I_LIMIT 1000.0f
+#define CHASSIS_WHEEL_I_LIMIT CHASSIS_MAX_CURRENT
 #define CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM 90.0f
 #define CHASSIS_STICK_DEADZONE 25
 

@@ -43,7 +43,7 @@
 #define CHASSIS_MAX_CURRENT 3400.0f
 #define CHASSIS_WHEEL_KP 2.0f
 #define CHASSIS_WHEEL_KI 2.0f
-#define CHASSIS_WHEEL_I_LIMIT CHASSIS_MAX_CURRENT
+#define CHASSIS_WHEEL_I_LIMIT 1100.0f
 /* Initial ground-load feedforward, based on recorded rolling current. */
 #define CHASSIS_WHEEL_FEEDFORWARD_CURRENT 700.0f
 #define CHASSIS_WHEEL_FEEDFORWARD_FULL_RPM 80.0f
@@ -51,5 +51,19 @@
 #define CHASSIS_WHEEL_CURRENT_RELEASE_RATE 12000.0f
 #define CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM 180.0f
 #define CHASSIS_STICK_DEADZONE 25
+
+/* Neutral braking is only active following an armed drive command. */
+#define CHASSIS_BRAKE_KP 1.0f
+#define CHASSIS_BRAKE_MAX_CURRENT 1400.0f
+#define CHASSIS_BRAKE_CURRENT_RISE_RATE 8000.0f
+#define CHASSIS_BRAKE_END_RPM 70.0f
+#define CHASSIS_BRAKE_TIMEOUT_MS 1000U
+
+/* A loaded wheel with little speed must stop the entire chassis. */
+#define CHASSIS_STALL_TARGET_RPM 350.0f
+#define CHASSIS_STALL_SPEED_RPM 100.0f
+#define CHASSIS_STALL_CURRENT 1600.0f
+#define CHASSIS_STALL_TIMEOUT_MS 400U
+#define CHASSIS_CONTROL_GAP_MS 20U
 
 #endif

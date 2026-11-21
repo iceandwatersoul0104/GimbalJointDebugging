@@ -13,7 +13,7 @@
 #define CHASSIS_YAW_FEEDBACK_ID 0x005U     /* Measured on this chassis. */
 #define CHASSIS_YAW_FORWARD_RAW 39772UL    /* Measured after aligning with the chassis front. */
 #define CHASSIS_YAW_POSITION_MAX_RAD 12.5f /* ARBATOS model value. */
-#define CHASSIS_YAW_SIGN 1                 /* Measured: counts increase toward chassis left. */
+#define CHASSIS_YAW_SIGN (-1)              /* Encoder sign in the wheel mix frame. */
 #define CHASSIS_YAW_QUERY_MS 10U
 
 /* Each row: C620 node number, forward gain, left gain, left-rotation gain.
@@ -36,17 +36,18 @@
 #define CHASSIS_TURN_CHANNEL 0U
 #define CHASSIS_TURN_SIGN (-1.0f)
 
-/* Initial bench parameters. RPM is the C620 speed feedback before reduction.
+/* Chassis parameters. RPM is the C620 speed feedback before reduction.
    Command units are raw C620 current units. */
-#define CHASSIS_MAX_ROTOR_RPM 900.0f
+#define CHASSIS_MAX_ROTOR_RPM 1800.0f
+#define CHASSIS_WHEEL_TARGET_SLEW_RPM_PER_S 3600.0f
 #define CHASSIS_MAX_CURRENT 3400.0f
 #define CHASSIS_WHEEL_KP 2.0f
-/* At standstill, Ki times the speed limit must stay below the 2200 units/s slew. */
 #define CHASSIS_WHEEL_KI 2.0f
 #define CHASSIS_WHEEL_I_LIMIT CHASSIS_MAX_CURRENT
 /* Initial ground-load feedforward, based on recorded rolling current. */
 #define CHASSIS_WHEEL_FEEDFORWARD_CURRENT 700.0f
 #define CHASSIS_WHEEL_FEEDFORWARD_FULL_RPM 80.0f
+#define CHASSIS_WHEEL_CURRENT_RISE_RATE 5000.0f
 #define CHASSIS_WHEEL_CURRENT_RELEASE_RATE 12000.0f
 #define CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM 180.0f
 #define CHASSIS_STICK_DEADZONE 25

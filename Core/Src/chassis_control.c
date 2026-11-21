@@ -24,6 +24,7 @@ typedef struct
 
 static const WheelConfig_t s_wheels[WHEEL_COUNT] = CHASSIS_WHEEL_MAP;
 static pid_t s_wheel_pid[WHEEL_COUNT];
+static float s_wheel_target[WHEEL_COUNT];
 
 static bool hardware_mapping_valid(uint8_t mode_switch, uint16_t yaw_id,
                                    uint32_t yaw_forward, int8_t yaw_sign)
@@ -148,34 +149,61 @@ static void stop_wheels(void)
     for (i = 0U; i < WHEEL_COUNT; ++i)
     {
         PID_Reset(&s_wheel_pid[i]);
+        s_wheel_target[i] = 0.0f;
     }
     (void)ChassisLink_SendWheels(zero_current, 1U);
+}
+
+static void ramp_wheel_targets(const float desired[WHEEL_COUNT])
+{
+    const float max_step = CHASSIS_WHEEL_TARGET_SLEW_RPM_PER_S * CONTROL_DT;
+    float largest_step = max_step;
+    float fraction;
+    uint8_t i;
+
+    /* Use the same interpolation fraction for every wheel, including on reversals. */
+    for (i = 0U; i < WHEEL_COUNT; ++i)
+    {
+        const float step = fabsf(desired[i] - s_wheel_target[i]);
+        if (step > largest_step)
+        {
+            largest_step = step;
+        }
+    }
+    fraction = max_step / largest_step;
+    for (i = 0U; i < WHEEL_COUNT; ++i)
+    {
+        s_wheel_target[i] += (desired[i] - s_wheel_target[i]) * fraction;
+    }
 }
 
 static bool drive_wheels(float heading, float forward, float left, float turn,
                          const int16_t speed[WHEEL_COUNT])
 {
     uint8_t current[8];
-    float target[WHEEL_COUNT];
+    float desired[WHEEL_COUNT];
     uint8_t i;
 
-    mix_wheels(heading, forward, left, turn, target);
+    mix_wheels(heading, forward, left, turn, desired);
+    ramp_wheel_targets(desired);
     for (i = 0U; i < WHEEL_COUNT; ++i)
     {
         const uint8_t slot = 2U * (s_wheels[i].node - 1U);
         const float measured = (float)speed[i];
-        const float error = target[i] - measured;
-        const float magnitude = fabsf(target[i]);
+        const float target = s_wheel_target[i];
+        const float error = target - measured;
+        const float magnitude = fabsf(target);
         const float feedforward_scale = (magnitude > CHASSIS_WHEEL_FEEDFORWARD_FULL_RPM) ?
             magnitude : CHASSIS_WHEEL_FEEDFORWARD_FULL_RPM;
-        const float feedforward = CHASSIS_WHEEL_FEEDFORWARD_CURRENT * target[i] /
+        const float feedforward = CHASSIS_WHEEL_FEEDFORWARD_CURRENT * target /
                                   feedforward_scale;
         pid_t *pid = &s_wheel_pid[i];
         float output;
         uint16_t command;
 
         output = PID_UpdateWithFeedforward(
-            pid, error, 0.0f, CONTROL_DT, feedforward, CHASSIS_WHEEL_CURRENT_RELEASE_RATE);
+            pid, error, 0.0f, CONTROL_DT, feedforward, CHASSIS_WHEEL_CURRENT_RISE_RATE,
+            CHASSIS_WHEEL_CURRENT_RELEASE_RATE);
 
         /* Taper only accelerating current above the command range. Keep the
            integrator so the loop can resume without a new breakaway ramp. */

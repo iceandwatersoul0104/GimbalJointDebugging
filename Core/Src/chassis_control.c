@@ -168,13 +168,14 @@ static bool drive_wheels(float heading, float forward, float left, float turn,
         pid_t *pid = &s_wheel_pid[i];
         uint16_t command;
 
-        /* Release drive current when a wheel breaks free above its target. */
+        /* Keep the hard overspeed guard above the low-speed command range. */
         if (measured * pid->output > 0.0f &&
-            fabsf(measured) > fabsf(target[i]) + CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM)
+            fabsf(measured) > CHASSIS_MAX_ROTOR_RPM + CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM)
         {
             PID_Reset(pid);
         }
-        command = (uint16_t)(int16_t)PID_Update(pid, error, 0.0f, CONTROL_DT);
+        command = (uint16_t)(int16_t)PID_UpdateWithRelease(
+            pid, error, 0.0f, CONTROL_DT, CHASSIS_WHEEL_CURRENT_RELEASE_RATE);
         current[slot] = (uint8_t)(command >> 8U);
         current[slot + 1U] = (uint8_t)command;
     }

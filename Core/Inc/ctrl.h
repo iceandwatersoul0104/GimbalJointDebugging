@@ -38,6 +38,8 @@ void  PID_Init(pid_t *p, float kp, float ki, float kd,
                float out_limit, float integ_limit);
 void  PID_Reset(pid_t *p);
 float PID_Update(pid_t *p, float err, float measured_rate, float dt);
+float PID_UpdateWithRelease(pid_t *p, float err, float measured_rate, float dt,
+                            float release_per_second);
 
 /* Read-only status snapshot, published by the control task. */
 #define CTRL_STATUS_PITCH_ONLINE  0x01U

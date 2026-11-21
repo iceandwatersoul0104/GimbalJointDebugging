@@ -100,9 +100,10 @@ void PID_Reset(pid_t *p)
     p->output = 0.0f;
 }
 
-float PID_Update(pid_t *p, float err, float measured_rate, float dt)
+float PID_UpdateWithRelease(pid_t *p, float err, float measured_rate, float dt,
+                            float release_per_second)
 {
-    float step, low, high, base, next_i, next_output;
+    float step, release_step, low, high, base, next_i, next_output;
 
     if (!(dt > 0.0f))
     {
@@ -115,8 +116,21 @@ float PID_Update(pid_t *p, float err, float measured_rate, float dt)
     base = p->kp * err - p->kd * p->d_state;
 
     step = CTRL_SLEW_PER_SECOND * dt;
-    low = clamp(p->output - step, -p->out_limit, p->out_limit);
-    high = clamp(p->output + step, -p->out_limit, p->out_limit);
+    release_step = release_per_second * dt;
+    low = p->output - step;
+    high = p->output + step;
+    /* Release existing output faster while respecting the rise limit in
+       the opposite direction. */
+    if (p->output > 0.0f)
+    {
+        low = clamp(p->output - release_step, -step, high);
+    }
+    else if (p->output < 0.0f)
+    {
+        high = clamp(p->output + release_step, low, step);
+    }
+    low = clamp(low, -p->out_limit, p->out_limit);
+    high = clamp(high, -p->out_limit, p->out_limit);
 
     next_i = clamp(p->integ + p->ki * err * dt, -p->integ_limit, p->integ_limit);
     next_output = base + next_i;
@@ -131,6 +145,11 @@ float PID_Update(pid_t *p, float err, float measured_rate, float dt)
 
     p->output = clamp(base + p->integ, low, high);
     return p->output;
+}
+
+float PID_Update(pid_t *p, float err, float measured_rate, float dt)
+{
+    return PID_UpdateWithRelease(p, err, measured_rate, dt, CTRL_SLEW_PER_SECOND);
 }
 
 /* Only called with the difference of two single-turn encoder samples. */

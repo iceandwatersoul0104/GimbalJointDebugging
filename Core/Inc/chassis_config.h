@@ -5,6 +5,9 @@
    CAN1 and DBUS diagnostics with wheel output inhibited. */
 #define CHASSIS_DRIVE_ENABLE 1U
 
+/* Enabled only in the isolated firmware built by the host PI search tool. */
+#define CHASSIS_PI_TUNING_ENABLE 0U
+
 /* 1 = upper two switch bits, 2 = lower two switch bits, 0 = unverified. */
 #define CHASSIS_MODE_SWITCH 1U           /* CL measured on the high DBUS switch field. */
 
@@ -15,6 +18,16 @@
 #define CHASSIS_YAW_POSITION_MAX_RAD 12.5f /* ARBATOS model value. */
 #define CHASSIS_YAW_SIGN (-1)              /* Encoder sign in the wheel mix frame. */
 #define CHASSIS_YAW_QUERY_MS 10U
+
+/* Camera pan. A positive CH1 requests left in the chassis frame. */
+#define CHASSIS_CAMERA_YAW_ENABLE 1U
+#define CHASSIS_CAMERA_YAW_CHANNEL 1U
+#define CHASSIS_CAMERA_YAW_UP_SIGN 1.0f
+#define CHASSIS_CAMERA_YAW_SPEED_RAD_S 0.20f
+#define CHASSIS_CAMERA_YAW_TRAVEL_RAD 0.2617994f  /* +/-15 degrees from the parked position. */
+#define CHASSIS_CAMERA_YAW_LEAD_RAD 0.075f
+#define CHASSIS_CAMERA_YAW_KP 35.0f
+#define CHASSIS_CAMERA_YAW_KD 2.0f
 
 /* Each row: C620 node number, forward gain, left gain, left-rotation gain.
    Numbering here uses the ESC's ID (1..4), not its CAN feedback ID.
@@ -41,8 +54,8 @@
 #define CHASSIS_MAX_ROTOR_RPM 1800.0f
 #define CHASSIS_WHEEL_TARGET_SLEW_RPM_PER_S 3600.0f
 #define CHASSIS_MAX_CURRENT 3400.0f
-#define CHASSIS_WHEEL_KP 2.0f
-#define CHASSIS_WHEEL_KI 2.0f
+#define CHASSIS_WHEEL_KP 2.1f
+#define CHASSIS_WHEEL_KI 1.8f
 #define CHASSIS_WHEEL_I_LIMIT 1100.0f
 /* Initial ground-load feedforward, based on recorded rolling current. */
 #define CHASSIS_WHEEL_FEEDFORWARD_CURRENT 700.0f

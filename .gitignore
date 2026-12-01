@@ -3,3 +3,5 @@
 /MDK-ARM/*.lst
 /MDK-ARM/*.uvguix.*
 __pycache__/
+.idea/
+/artifacts/

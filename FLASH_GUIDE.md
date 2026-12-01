@@ -192,61 +192,26 @@ W probe did not report reset asserted; continuing anyway
 
 ## 5. 验证
 
-烧录完成会自动复位运行。**等 3–5 秒**再读内存，让 FreeRTOS 起来、CAN 收到几帧。
+烧录复位后继续物理断开电机动力，遥控保持 HL 且摇杆回中，再从仓库根目录运行下面的命令。OFF 是运行档。
 
 ```powershell
-Start-Sleep -Seconds 5
-& $py 'E:\RM\GimbalJointDebugging\_tools\read_all.py'
+$probeId = Read-Host 'Probe UID from pyOCD list'
+$image = 'MDK-ARM/GimbalJointDebugging/GimbalJointDebugging.hex'
+$traceTool = '.agents/skills/stm32-chassis-bringup/scripts/board_trace.py'
+& $py $traceTool --probe $probeId --hex $image --seconds 0
+& $py $traceTool --probe $probeId --hex $image --seconds 2 --out (Join-Path $env:TEMP "chassis-$(Get-Date -Format yyyyMMdd-HHmmss).csv")
 ```
 
-期望输出（示例）：
+第一条采集命令逐字节对照 HEX，第二条增加两秒的实板数据。保持对应的 `.hex` 和 `.map` 来自同一次编译。确认遥控在线且档位为 HL。电调断电时，电机和编码器反馈会变为离线。主控和遥控仍应可读。
 
-```
-=== CAN2 raw ===
-distinct=4 total=28950
-  id=0x205 hits=  7237  raw=12 61 00 00 00 6C 1A 00  BE: a=4705 v=0 c=108 t=26 r=0
-  ...
-=== motor layer ===
-  YAW    angle= 4705 speed=      0 cur=    108 temp= 26 online=1 rx=  7237
-```
-
-判读要点：
-
-- `distinct` 应为 4（本板：0x201/0x202/0x205/0x206）
-- 每个 ID 的 `hits` 数量级应相近（都约 1 kHz）
-- GM6020 帧的温度字节应为 25–30（`0x1A` = 26）
-- `online=1` 且 `rx > 0`
-
-### 5.1 变量地址怎么查
-
-**不要硬记地址**，每次编译都可能变。用 axf 反查：
-
-```powershell
-$nm = 'C:\ST\STM32CubeCLT_1.18.0\GNU-tools-for-STM32\bin\arm-none-eabi-nm.exe'
-& $nm --print-size 'E:\RM\GimbalJointDebugging\MDK-ARM\GimbalJointDebugging\GimbalJointDebugging.axf' |
-    Select-String 'can2_sniff|s_fb'
-```
-
-输出形如：
-
-```
-24000148 00000060 B can2_sniff_id
-240001a8 00000060 B can2_sniff_hits
-24000208 000000c0 B can2_sniff_last
-240002c8 00000040 b s_fb
-```
-
-`_tools/read_all.py` 会从当前 `.axf` 自动解析地址。烧录和读内存时使用同一次构建的 `.hex` 与 `.axf`。
-
-### 5.2 现有脚本
+可用板载 USB-C 发送 `PING`、`RC`、`CAN1`、`YAW` 做同样的连通性检查。详细字段见 [USB-C 诊断协议](USB_CDC.md)，板卡识别和采集方法见 [板卡连接与记录](.agents/skills/stm32-chassis-bringup/references/board-debug.md)。
 
 | 脚本 | 用途 |
 |---|---|
-| `_tools/probe.py` | 连接自检：part number / SP / PC / CPUID |
-| `_tools/read_all.py` | 总线原始帧 + 电机层结构体，一次读完 |
-| `_tools/read_sniff.py` | 早期版本，只 dump ID 与命中数 |
-| `_tools/read_motors.py` | 早期版本，只 dump `s_fb` |
-| `_tools/ensure_pyocd_patch.py` | 幂等打/撤 pyOCD 补丁 |
+| `_tools/probe.py` | 检查芯片型号、SP、PC 和 CPUID |
+| `board_trace.py` | 只读校验 Flash，采集遥控、轮速、电流和角度反馈 |
+| `_tools/ensure_pyocd_patch.py` | 应用或还原探针兼容补丁 |
+| [DAP_WL 调试 MCP](_tools/dap_wl_mcp/README.md) | 用 AI 检查探针、板卡和固件源码，备份并校验无动力诊断镜像 |
 
 ---
 
@@ -274,12 +239,11 @@ $nm = 'C:\ST\STM32CubeCLT_1.18.0\GNU-tools-for-STM32\bin\arm-none-eabi-nm.exe'
 
 ---
 
-## 7. 安全约定
+## 7. 烧录前确认输出
 
-1. **烧录前把四个电机架空**（轮子离地、云台锁不住就垫住）。一旦固件里 `Motor_CommandAll()` 被调用，电机立刻按指令动作。
-2. 当前项目默认关闭台架动作（`CTRL_ENABLE=0`），控制任务仍会发送零指令。独立台架 PID 构建在两轴收到有效反馈后会对选定轴运行一次限幅往返。参数见 [CTRL_PARAMS.md §9](CTRL_PARAMS.md#9-独立台架-pid-版)。USB-C 连通性和反馈状态见 [诊断接口](USB_CDC.md)。
-3. 烧录会**整片擦除** Flash（`Erasing...` 约 2 秒）。板上没有需要保留的数据，但别在别处接错板子。
-4. 上电顺序：先给控制板供电，再给电机供电。断电反过来。
+1. 物理断开电机动力并确认机械部件已停止。遥控保持 HL、摇杆回中，再暂停或者烧录主控。
+2. 使用独立应用扇区进行烧录。烧录前备份待写扇区，烧录后对照镜像并核对保留数据。完整步骤见 [板卡连接与记录](.agents/skills/stm32-chassis-bringup/references/board-debug.md)。
+3. 上电时先为控制板供电，再接通电机动力。断电顺序相反。
 
 ---
 
@@ -307,9 +271,10 @@ Get-Content $log | Select-String 'Program Size|Error|Warning' | Select-Object -L
 
 # ---- 3. 烧录 ----
 if (-not (Test-Path $hex)) { throw "hex not found: $hex" }
-& $py -m pyocd load -t stm32h723xx --frequency 1M $hex
+$probeId = Read-Host 'Probe UID from pyOCD list'
+& $py -m pyocd load --uid $probeId -t stm32h723xx --frequency 1M --connect under-reset --erase sector $hex
 
 # ---- 4. 验证 ----
 Start-Sleep -Seconds 5
-& $py "$proj\_tools\read_all.py"
+& $py "$proj\.agents\skills\stm32-chassis-bringup\scripts\board_trace.py" --probe $probeId --hex $hex --seconds 0
 ```

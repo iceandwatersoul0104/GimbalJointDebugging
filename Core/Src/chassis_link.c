@@ -10,6 +10,7 @@
 #define C620_WHEEL_COMMAND_ID 0x200U
 #define DM_STATUS_REQUEST_ID 0x7FFU
 #define DM_STATUS_REQUEST_CODE 0xCCU
+#define CAMERA_YAW_ACTIVE (CHASSIS_CAMERA_YAW_ENABLE && !CHASSIS_PI_TUNING_ENABLE)
 
 static FDCAN_HandleTypeDef s_can;
 static UART_HandleTypeDef s_uart;
@@ -20,6 +21,28 @@ static uint32_t s_remote_tick;
 static ChassisCanFrame_t s_can_nodes[CHASSIS_CAN_NODES];
 static uint8_t s_can_count;
 static uint8_t s_stop_pending;
+static uint32_t s_busoff_recover_tick;
+
+#if CAMERA_YAW_ACTIVE
+#define DM_READ_REGISTER 0x33U
+#define DM_REGISTER_MODE 0x0AU
+#define DM_REGISTER_PMAX 0x15U
+#define DM_MODE_MIT 1U
+#define DM_CAMERA_CHECK_PERIOD_MS 100U
+#define DM_CAMERA_CONFIG_MAX_AGE_MS 2000U
+#define DM_ENABLE 0xFCU
+#define DM_DISABLE 0xFDU
+#define DM_MIT_ZERO_SIGNED 2048U
+
+static struct
+{
+    uint32_t mode;
+    uint32_t mode_tick;
+    float pmax;
+    uint32_t pmax_tick;
+} s_camera_config;
+static uint8_t s_camera_stop_pending;
+#endif
 
 static uint8_t init_can(void)
 {
@@ -52,7 +75,7 @@ static uint8_t init_can(void)
     s_can.Init.MessageRAMOffset = 512U;
     s_can.Init.RxFifo0ElmtsNbr = CAN1_RX_FIFO_SIZE;
     s_can.Init.RxFifo0ElmtSize = FDCAN_DATA_BYTES_8;
-    s_can.Init.TxBuffersNbr = 2U;
+    s_can.Init.TxBuffersNbr = CAMERA_YAW_ACTIVE ? 3U : 2U;
     s_can.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
     s_can.Init.TxElmtSize = FDCAN_DATA_BYTES_8;
 
@@ -202,6 +225,35 @@ void ChassisLink_GetRemote(ChassisRemote_t *out)
     }
 }
 
+#if CAMERA_YAW_ACTIVE
+static uint8_t read_camera_config_reply(uint32_t id, uint32_t length, const uint8_t data[8])
+{
+    uint32_t bits;
+
+    if (id != CHASSIS_YAW_FEEDBACK_ID || length != FDCAN_DLC_BYTES_8 ||
+        data[0] != (CHASSIS_YAW_MOTOR_ID & 0xFFU) ||
+        data[1] != (CHASSIS_YAW_MOTOR_ID >> 8U) || data[2] != DM_READ_REGISTER ||
+        (data[3] != DM_REGISTER_MODE && data[3] != DM_REGISTER_PMAX))
+    {
+        return 0U;
+    }
+
+    bits = (uint32_t)data[4] | ((uint32_t)data[5] << 8U) |
+           ((uint32_t)data[6] << 16U) | ((uint32_t)data[7] << 24U);
+    if (data[3] == DM_REGISTER_MODE)
+    {
+        s_camera_config.mode = bits;
+        s_camera_config.mode_tick = HAL_GetTick();
+    }
+    else
+    {
+        memcpy(&s_camera_config.pmax, &bits, sizeof(bits));
+        s_camera_config.pmax_tick = HAL_GetTick();
+    }
+    return 1U;
+}
+#endif
+
 void ChassisLink_PollCan(void)
 {
     FDCAN_RxHeaderTypeDef header;
@@ -210,6 +262,17 @@ void ChassisLink_PollCan(void)
 
     if ((s_ready & CHASSIS_LINK_CAN_READY) == 0U)
     {
+        return;
+    }
+    if (ChassisLink_CanBusOff() != 0U)
+    {
+        const uint32_t now = HAL_GetTick();
+        if (now - s_busoff_recover_tick >= 200U)
+        {
+            s_busoff_recover_tick = now;
+            /* Clear CCCR.INIT to start STM32H7 FDCAN hardware Bus-Off recovery. */
+            CLEAR_BIT(s_can.Instance->CCCR, FDCAN_CCCR_INIT);
+        }
         return;
     }
     while (remaining-- != 0U && HAL_FDCAN_GetRxFifoFillLevel(&s_can, FDCAN_RX_FIFO0) != 0U)
@@ -227,6 +290,13 @@ void ChassisLink_PollCan(void)
         {
             continue;
         }
+#if CAMERA_YAW_ACTIVE
+        /* Register replies and encoder feedback use the same arbitration ID. */
+        if (read_camera_config_reply(header.Identifier, header.DataLength, data) != 0U)
+        {
+            continue;
+        }
+#endif
         while (slot < s_can_count && s_can_nodes[slot].id != header.Identifier)
         {
             slot++;
@@ -304,7 +374,7 @@ uint8_t ChassisLink_GetYaw(ChassisYawFeedback_t *out)
 
 void ChassisLink_RequestYaw(void)
 {
-    static const uint8_t request[8] = {
+    uint8_t request[8] = {
         CHASSIS_YAW_MOTOR_ID & 0xFFU, CHASSIS_YAW_MOTOR_ID >> 8U, DM_STATUS_REQUEST_CODE
     };
     static const FDCAN_TxHeaderTypeDef header = {
@@ -318,13 +388,99 @@ void ChassisLink_RequestYaw(void)
         .TxEventFifoControl = FDCAN_NO_TX_EVENTS,
     };
 
-    if (ChassisLink_CanBusOff() == 0U &&
-        HAL_FDCAN_IsTxBufferMessagePending(&s_can, FDCAN_TX_BUFFER1) == 0U &&
-        HAL_FDCAN_AddMessageToTxBuffer(&s_can, &header, request, FDCAN_TX_BUFFER1) == HAL_OK)
+    if (ChassisLink_CanBusOff() != 0U ||
+        HAL_FDCAN_IsTxBufferMessagePending(&s_can, FDCAN_TX_BUFFER1) != 0U)
+    {
+        return;
+    }
+#if CAMERA_YAW_ACTIVE
+    {
+        static uint32_t last_read;
+        static uint8_t next_register = DM_REGISTER_MODE;
+        const uint32_t now = HAL_GetTick();
+
+        if (now - last_read >= DM_CAMERA_CHECK_PERIOD_MS)
+        {
+            request[2] = DM_READ_REGISTER;
+            request[3] = next_register;
+            next_register = next_register == DM_REGISTER_MODE ? DM_REGISTER_PMAX : DM_REGISTER_MODE;
+            last_read = now;
+        }
+    }
+#endif
+    if (HAL_FDCAN_AddMessageToTxBuffer(&s_can, &header, request, FDCAN_TX_BUFFER1) == HAL_OK)
     {
         (void)HAL_FDCAN_EnableTxBufferRequest(&s_can, FDCAN_TX_BUFFER1);
     }
 }
+
+#if CAMERA_YAW_ACTIVE
+uint8_t ChassisLink_CameraYawReady(uint32_t now)
+{
+    const float pmax = s_camera_config.pmax;
+    return s_camera_config.mode == DM_MODE_MIT &&
+           pmax >= CHASSIS_YAW_POSITION_MAX_RAD - 0.001f &&
+           pmax <= CHASSIS_YAW_POSITION_MAX_RAD + 0.001f &&
+           now - s_camera_config.mode_tick < DM_CAMERA_CONFIG_MAX_AGE_MS &&
+           now - s_camera_config.pmax_tick < DM_CAMERA_CONFIG_MAX_AGE_MS;
+}
+
+uint8_t ChassisLink_CameraYawTxComplete(void)
+{
+    /* TXBTO is cleared when a new transmission is requested for this buffer. */
+    return (s_can.Instance->TXBTO & FDCAN_TX_BUFFER2) != 0U;
+}
+
+static uint8_t send_camera_yaw(const uint8_t payload[8], uint8_t stop)
+{
+    static const FDCAN_TxHeaderTypeDef header = {
+        .Identifier = CHASSIS_YAW_MOTOR_ID,
+        .IdType = FDCAN_STANDARD_ID,
+        .TxFrameType = FDCAN_DATA_FRAME,
+        .DataLength = FDCAN_DLC_BYTES_8,
+        .ErrorStateIndicator = FDCAN_ESI_ACTIVE,
+        .BitRateSwitch = FDCAN_BRS_OFF,
+        .FDFormat = FDCAN_CLASSIC_CAN,
+        .TxEventFifoControl = FDCAN_NO_TX_EVENTS,
+    };
+
+    if (ChassisLink_CanBusOff() != 0U)
+    {
+        return 0U;
+    }
+    if (HAL_FDCAN_IsTxBufferMessagePending(&s_can, FDCAN_TX_BUFFER2) != 0U)
+    {
+        if (stop != 0U && s_camera_stop_pending == 0U)
+        {
+            (void)HAL_FDCAN_AbortTxRequest(&s_can, FDCAN_TX_BUFFER2);
+        }
+        return 0U;
+    }
+    s_camera_stop_pending = stop;
+    return HAL_FDCAN_AddMessageToTxBuffer(&s_can, &header, payload, FDCAN_TX_BUFFER2) == HAL_OK &&
+           HAL_FDCAN_EnableTxBufferRequest(&s_can, FDCAN_TX_BUFFER2) == HAL_OK;
+}
+
+uint8_t ChassisLink_SetCameraYawEnabled(uint8_t enabled)
+{
+    const uint8_t request[8] = {0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU,
+                                enabled != 0U ? DM_ENABLE : DM_DISABLE};
+    return send_camera_yaw(request, enabled == 0U);
+}
+
+uint8_t ChassisLink_SendCameraYawPosition(uint16_t position_raw)
+{
+    const uint16_t kp = (uint16_t)(CHASSIS_CAMERA_YAW_KP * 4095.0f / 500.0f + 0.5f);
+    const uint16_t kd = (uint16_t)(CHASSIS_CAMERA_YAW_KD * 4095.0f / 5.0f + 0.5f);
+    const uint8_t request[8] = {
+        (uint8_t)(position_raw >> 8U), (uint8_t)position_raw,
+        (uint8_t)(DM_MIT_ZERO_SIGNED >> 4U), (uint8_t)(kp >> 8U), (uint8_t)kp,
+        (uint8_t)(kd >> 4U), (uint8_t)(((kd & 0x0FU) << 4U) | (DM_MIT_ZERO_SIGNED >> 8U)),
+        (uint8_t)DM_MIT_ZERO_SIGNED,
+    };
+    return send_camera_yaw(request, 0U);
+}
+#endif
 
 uint8_t ChassisLink_GetReady(void)
 {

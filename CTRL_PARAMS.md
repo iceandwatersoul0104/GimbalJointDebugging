@@ -1,5 +1,7 @@
 # 云台双轴闭环参数（定版）
 
+本文是旧台架的历史记录。文中源码和脚本对应 Git 提交 `3d4a6ef`，现行联调流程见 [CAN1 四轮底盘](CHASSIS.md)。
+
 定版时间：2026-11-19
 对应源码：`Core/Src/ctrl.c`（宏）与 `ctrl.c` 内的 `PID_Init` 调用
 对应硬件：CtrBoard-H7_V1.0（STM32H723VGT6），CAN2 上的 2 台 GM6020

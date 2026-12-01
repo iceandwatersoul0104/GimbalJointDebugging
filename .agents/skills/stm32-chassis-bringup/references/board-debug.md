@@ -38,11 +38,11 @@ try {
 | `CAN1` | `READY=1`、`BUSOFF=0`，`0x201–0x204` 四个节点计数持续增加且反馈年龄低于 50 ms。编号依次是右前、左前、左后、右后 |
 | `YAW` | CAN1 `0x005`，状态为 0 或 1，位置读数随大 Yaw 角度变化。轮组坐标基准为 `39772`，计数增加对应角度减小 |
 
-`STATUS` 对应该工程的 CAN2 台架状态。在底盘构建里通常为 `00`。CAN1 诊断看 `CAN1`、`RC`、`YAW` 和 SWD 采样。
+`STATUS` 固定返回 `STATUS 1 00`，供旧上位机兼容。底盘验收查看 `CAN1`、`RC`、`YAW` 和 SWD 采样。
 
 ## 编译、烧录和读回
 
-1. 确认遥控 HL/OFF、回中、四轮零速和 `0x200` 的四路电流指令为零。可以用下面的采集脚本和**实板当前版本**的 `.hex`、`.map` 核实。固件版本未知时，在电机动力隔离后识别板卡和准备烧录。
+1. 物理隔离电机动力，确认机械部件停止，遥控在 HL 且摇杆回中。用下面的采集脚本和**实板当前版本**的 `.hex`、`.map` 核实固件。OFF 属于运行档。
 2. 用本机安装的 Keil `UV4.exe` 编译 `MDK-ARM/GimbalJointDebugging.uvprojx`。查看编译日志并确认 `0 Error(s), 0 Warning(s)`。新 `.hex` 和 `.map` 位于 `MDK-ARM/GimbalJointDebugging/`。先读出并备份将擦除的应用扇区；历史版本使用首个 128 KiB 扇区 `0x08000000–0x0801FFFF`，确认新镜像地址范围后再选择实际擦除范围。
 3. Horco 固件无法报告 nRESET 状态时，按 [烧录指南](../../../../FLASH_GUIDE.md) 使用仓库的 `_tools/ensure_pyocd_patch.py`。实测环境为 pyOCD `0.46.1`。诊断进程结束后再打开烧录会话，避免两个客户端争用同一探针。看门狗启用后，连接方式优先用 `under-reset`，避免打开常规暂停会话后 IWDG 在读备份期间复位。调试会话如临时冻结看门狗，仅在 HL、零输出的烧录过程中使用，结束后恢复。保存完整扇区后再烧录。
 
@@ -59,7 +59,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $backup) -or
 python -m pyocd load --uid $probeId --target stm32h723xx --frequency 1M --connect under-reset --erase sector $image
 ```
 
-4. 复位运行后在 HL 下用采集脚本比较 HEX 中的实际烧录字节，再检查四轮、DBUS 和 Yaw 有新反馈及零输出。需要核对 HEX 区域之外的保留数据时，把整个扇区与烧录前备份和新镜像叠加后的预期内容逐字节对照。实车 `READY=3` 表示 CAN1 与遥控接收均已初始化。
+4. 复位运行后继续保持电机动力物理隔离，在 HL 下用采集脚本比较 HEX 中的实际烧录字节并检查 DBUS。电机反馈在其动力断开期间会离线。需要核对 HEX 区域之外的保留数据时，把整个扇区与烧录前备份和新镜像叠加后的预期内容逐字节对照。实车 `READY=3` 表示 CAN1 与遥控接收均已初始化。
 
 ## SWD 只读采集
 

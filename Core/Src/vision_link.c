@@ -1,0 +1,214 @@
+#include "vision_link.h"
+
+#include <math.h>
+#include <string.h>
+#include "main.h"
+#include "usbd_cdc_if.h"
+#include "vision_config.h"
+
+#define VISION_RX_BUF_SIZE   128U
+#define VISION_TX_FRAME_SIZE (RM_PROTO_HEADER_SIZE + sizeof(rm_gimbal_state_euler_payload_t) + RM_PROTO_CRC_SIZE)
+
+volatile VisionDebug_t dbg_vision;
+
+static struct
+{
+    uint8_t buf[VISION_RX_BUF_SIZE];
+    size_t  size;
+    rm_gimbal_command_payload_t latest_cmd;
+    uint32_t last_rx_ms;
+    uint32_t valid_cnt;
+    uint32_t crc_err_cnt;
+} s_rx;
+
+/* Static DMA-safe TX buffer (remains valid until USB IN transfer completes). */
+static uint8_t s_tx_buf[VISION_TX_FRAME_SIZE];
+static uint8_t s_tx_seq;
+
+void VisionLink_Init(void)
+{
+    static const uint8_t test_vec[9] = {
+        0x31U, 0x32U, 0x33U, 0x34U, 0x35U, 0x36U, 0x37U, 0x38U, 0x39U
+    };
+    uint16_t crc;
+
+    memset(&s_rx, 0, sizeof(s_rx));
+    memset((void *)&dbg_vision, 0, sizeof(dbg_vision));
+    s_tx_seq = 0U;
+
+    crc = rm_crc16_ccitt_false(test_vec, sizeof(test_vec));
+    dbg_vision.crc_self_test_ok = (crc == 0x29B1U) ? 1U : 0U;
+}
+
+void VisionLink_FeedRx(const uint8_t *data, uint32_t len, uint32_t now_ms)
+{
+    uint32_t i;
+    size_t offset = 0U;
+
+    if (data == NULL || len == 0U)
+    {
+        return;
+    }
+
+    dbg_vision.rx_bytes += len;
+
+    for (i = 0U; i < len; ++i)
+    {
+        if (s_rx.size >= sizeof(s_rx.buf))
+        {
+            /* Drop the oldest half on overflow so the stream can resynchronize. */
+            const size_t half = sizeof(s_rx.buf) / 2U;
+            memmove(s_rx.buf, s_rx.buf + half, half);
+            s_rx.size = half;
+        }
+        s_rx.buf[s_rx.size++] = data[i];
+    }
+
+    while (offset < s_rx.size)
+    {
+        uint8_t cmd_id;
+        uint8_t payload_len;
+        size_t frame_len;
+        uint16_t expect_crc;
+        uint16_t actual_crc;
+
+        if (s_rx.buf[offset] != RM_PROTO_SOF)
+        {
+            ++offset;
+            continue;
+        }
+        if (s_rx.size - offset < RM_PROTO_HEADER_SIZE)
+        {
+            break; /* Wait for complete header. */
+        }
+
+        cmd_id      = s_rx.buf[offset + 1U];
+        payload_len = s_rx.buf[offset + 2U];
+        if (payload_len > RM_PROTO_MAX_PAYLOAD)
+        {
+            ++offset; /* Invalid length -> false SOF, resync by 1 byte. */
+            continue;
+        }
+
+        frame_len = RM_PROTO_HEADER_SIZE + (size_t)payload_len + RM_PROTO_CRC_SIZE;
+        if (s_rx.size - offset < frame_len)
+        {
+            break; /* Half frame, wait for remaining bytes. */
+        }
+
+        expect_crc = rm_crc16_ccitt_false(s_rx.buf + offset,
+                                          RM_PROTO_HEADER_SIZE + (size_t)payload_len);
+        actual_crc = (uint16_t)s_rx.buf[offset + RM_PROTO_HEADER_SIZE + payload_len] |
+                     (uint16_t)((uint16_t)s_rx.buf[offset + RM_PROTO_HEADER_SIZE + payload_len + 1U] << 8U);
+        if (actual_crc != expect_crc)
+        {
+            s_rx.crc_err_cnt++;
+            dbg_vision.rx_crc_err_cnt = s_rx.crc_err_cnt;
+            ++offset; /* Resync by 1 byte on CRC failure. */
+            continue;
+        }
+
+        if (cmd_id == RM_PROTO_CMD_GIMBAL_COMMAND &&
+            payload_len == sizeof(rm_gimbal_command_payload_t))
+        {
+            rm_gimbal_command_payload_t cmd;
+            memcpy(&cmd, s_rx.buf + offset + RM_PROTO_HEADER_SIZE, sizeof(cmd));
+            if (isfinite(cmd.yaw) && isfinite(cmd.pitch) && isfinite(cmd.distance))
+            {
+                s_rx.latest_cmd = cmd;
+                s_rx.last_rx_ms = now_ms;
+                s_rx.valid_cnt++;
+                dbg_vision.rx_valid_cnt = s_rx.valid_cnt;
+            }
+        }
+        offset += frame_len;
+    }
+
+    if (offset > 0U)
+    {
+        memmove(s_rx.buf, s_rx.buf + offset, s_rx.size - offset);
+        s_rx.size -= offset;
+    }
+}
+
+void VisionLink_GetCommand(VisionCommand_t *out)
+{
+    rm_gimbal_command_payload_t cmd;
+    uint32_t last_rx_ms;
+    uint32_t now_ms;
+    uint32_t valid_cnt;
+    uint32_t crc_err_cnt;
+    uint32_t primask;
+    uint8_t online;
+
+    if (out == NULL)
+    {
+        return;
+    }
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+    cmd         = s_rx.latest_cmd;
+    last_rx_ms  = s_rx.last_rx_ms;
+    valid_cnt   = s_rx.valid_cnt;
+    crc_err_cnt = s_rx.crc_err_cnt;
+    now_ms      = HAL_GetTick();
+    __set_PRIMASK(primask);
+
+    online = (valid_cnt != 0U && (now_ms - last_rx_ms) <= VISION_RX_TIMEOUT_MS) ? 1U : 0U;
+
+    out->yaw         = cmd.yaw;
+    out->pitch       = cmd.pitch;
+    out->distance    = cmd.distance;
+    out->last_rx_ms  = last_rx_ms;
+    out->valid_cnt   = valid_cnt;
+    out->crc_err_cnt = crc_err_cnt;
+    out->online      = online;
+    out->tracking    = (online != 0U && cmd.tracking != 0U) ? 1U : 0U;
+    out->fire        = (online != 0U && cmd.fire != 0U) ? 1U : 0U;
+}
+
+uint8_t VisionLink_SendState(float yaw_rad, float pitch_rad, float roll_rad, uint32_t now_ms)
+{
+    rm_gimbal_state_euler_payload_t payload;
+    size_t len;
+    uint8_t status;
+
+    if (!isfinite(yaw_rad))   { yaw_rad = 0.0f; }
+    if (!isfinite(pitch_rad)) { pitch_rad = 0.0f; }
+    if (!isfinite(roll_rad))  { roll_rad = 0.0f; }
+
+    payload.mcu_time_ms  = now_ms;
+    payload.yaw          = yaw_rad;
+    payload.pitch        = pitch_rad;
+    payload.roll         = roll_rad;
+    payload.bullet_speed = VISION_BULLET_SPEED_MPS;
+    payload.enemy_color  = VISION_ENEMY_COLOR;
+    payload.mode         = VISION_MODE_ID;
+    payload.fire_allowed = VISION_FIRE_ALLOWED;
+
+    len = rm_pack_frame(s_tx_buf, sizeof(s_tx_buf),
+                        RM_PROTO_CMD_GIMBAL_STATE_EULER, s_tx_seq++,
+                        &payload, (uint8_t)sizeof(payload));
+    if (len == 0U)
+    {
+        dbg_vision.tx_fail_cnt++;
+        return 0U;
+    }
+
+    status = CDC_Transmit_HS(s_tx_buf, (uint16_t)len);
+    if (status == USBD_OK)
+    {
+        dbg_vision.tx_ok_cnt++;
+        return 1U;
+    }
+    if (status == USBD_BUSY)
+    {
+        dbg_vision.tx_busy_cnt++;
+    }
+    else
+    {
+        dbg_vision.tx_fail_cnt++;
+    }
+    return 0U;
+}

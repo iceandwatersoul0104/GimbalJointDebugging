@@ -1,0 +1,4 @@
+mcp==1.30.0
+pyocd==0.46.1
+pyserial==3.5
+intelhex==2.3.0

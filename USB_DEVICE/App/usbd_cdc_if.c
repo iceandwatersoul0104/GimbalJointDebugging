@@ -22,8 +22,12 @@
 #include "usbd_cdc_if.h"
 
 /* USER CODE BEGIN INCLUDE */
+#include <stdio.h>
 #include <string.h>
-#include "ctrl.h"
+#include "chassis_link.h"
+#include "imu_serial.h"
+#include "vision_config.h"
+#include "vision_link.h"
 
 /* USER CODE END INCLUDE */
 
@@ -97,7 +101,10 @@ uint8_t UserRxBufferHS[APP_RX_DATA_SIZE];
 uint8_t UserTxBufferHS[APP_TX_DATA_SIZE];
 
 /* USER CODE BEGIN PRIVATE_VARIABLES */
-static uint8_t s_line_coding[7] = {0x00U, 0xC2U, 0x01U, 0U, 0U, 0U, 8U};
+#if VISION_USB_PROTOCOL_ENABLE
+static uint8_t s_line_coding[7] = {0x00U, 0x10U, 0x0EU, 0x00U, 0U, 0U, 8U}; /* 921600 8N1 */
+#else
+static uint8_t s_line_coding[7] = {0x00U, 0xC2U, 0x01U, 0U, 0U, 0U, 8U};   /* 115200 8N1 */
 
 /* Keep the OUT packet until its replies have completed on the IN endpoint. */
 static uint32_t s_rx_length;
@@ -105,6 +112,7 @@ static uint32_t s_rx_offset;
 static uint8_t s_line[sizeof("STATUS")];  /* Longest request plus optional CR. */
 static uint8_t s_line_length;
 static uint8_t s_line_overflow;
+#endif
 
 /* USER CODE END PRIVATE_VARIABLES */
 
@@ -139,7 +147,9 @@ static int8_t CDC_Receive_HS(uint8_t* pbuf, uint32_t *Len);
 static int8_t CDC_TransmitCplt_HS(uint8_t *pbuf, uint32_t *Len, uint8_t epnum);
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_DECLARATION */
+#if !VISION_USB_PROTOCOL_ENABLE
 static void Cdc_ProcessRx(void);
+#endif
 
 /* USER CODE END PRIVATE_FUNCTIONS_DECLARATION */
 
@@ -165,10 +175,12 @@ USBD_CDC_ItfTypeDef USBD_Interface_fops_HS =
 static int8_t CDC_Init_HS(void)
 {
   /* USER CODE BEGIN 8 */
+#if !VISION_USB_PROTOCOL_ENABLE
   s_rx_length = 0U;
   s_rx_offset = 0U;
   s_line_length = 0U;
   s_line_overflow = 0U;
+#endif
 
   /* Set Application Buffers */
   USBD_CDC_SetTxBuffer(&hUsbDeviceHS, UserTxBufferHS, 0);
@@ -286,10 +298,16 @@ static int8_t CDC_Control_HS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 static int8_t CDC_Receive_HS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 11 */
+#if VISION_USB_PROTOCOL_ENABLE
+  VisionLink_FeedRx(Buf, *Len, HAL_GetTick());
+  USBD_CDC_SetRxBuffer(&hUsbDeviceHS, UserRxBufferHS);
+  (void)USBD_CDC_ReceivePacket(&hUsbDeviceHS);
+#else
   UNUSED(Buf);  /* The configured RX buffer is always UserRxBufferHS. */
   s_rx_length = *Len;
   s_rx_offset = 0U;
   Cdc_ProcessRx();
+#endif
   return (USBD_OK);
   /* USER CODE END 11 */
 }
@@ -339,15 +357,119 @@ static int8_t CDC_TransmitCplt_HS(uint8_t *Buf, uint32_t *Len, uint8_t epnum)
   UNUSED(Buf);
   UNUSED(Len);
   UNUSED(epnum);
+#if !VISION_USB_PROTOCOL_ENABLE
   Cdc_ProcessRx();
+#endif
   /* USER CODE END 14 */
   return result;
 }
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_IMPLEMENTATION */
-static uint8_t Cdc_ReplyToLine(void)
+#if !VISION_USB_PROTOCOL_ENABLE
+static uint8_t Cdc_ReplyToImu(void)
+{
+  ImuSerialSample_t sample;
+  uint32_t age;
+  int length;
+
+  ImuSerial_GetSample(&sample);
+  age = HAL_GetTick() - sample.last_rx_ms;
+  length = snprintf((char *)UserTxBufferHS, sizeof(UserTxBufferHS),
+                    "IMU 1 %u %u %lu %lu %lu %lu %ld %ld %ld\n",
+                    (unsigned)sample.ready, (unsigned)(sample.valid_frames != 0U && age < 100U),
+                    (unsigned long)sample.rx_bytes, (unsigned long)sample.valid_frames,
+                    (unsigned long)sample.rejected_frames, (unsigned long)sample.uart_errors,
+                    (long)sample.roll_mdeg, (long)sample.pitch_mdeg, (long)sample.yaw_mdeg);
+  if (length < 0 || (size_t)length >= sizeof(UserTxBufferHS))
+  {
+    return USBD_FAIL;
+  }
+  return CDC_Transmit_HS(UserTxBufferHS, (uint16_t)length);
+}
+
+static uint8_t Cdc_ReplyToYaw(void)
+{
+  ChassisYawFeedback_t yaw;
+  int length;
+
+  if (ChassisLink_GetYaw(&yaw) == 0U)
+  {
+    memcpy(UserTxBufferHS, "YAW 1 0\n", sizeof("YAW 1 0\n") - 1U);
+    return CDC_Transmit_HS(UserTxBufferHS, sizeof("YAW 1 0\n") - 1U);
+  }
+  length = snprintf((char *)UserTxBufferHS, sizeof(UserTxBufferHS),
+                    "YAW 1 1 %03X %u %u\n", (unsigned)yaw.feedback_id,
+                    (unsigned)yaw.status, (unsigned)yaw.position_raw);
+  if (length < 0 || (size_t)length >= sizeof(UserTxBufferHS))
+  {
+    return USBD_FAIL;
+  }
+  return CDC_Transmit_HS(UserTxBufferHS, (uint16_t)length);
+}
+
+static uint8_t Cdc_ReplyToRemote(void)
+{
+  ChassisRemote_t remote;
+  int length;
+
+  ChassisLink_GetRemote(&remote);
+  length = snprintf((char *)UserTxBufferHS, sizeof(UserTxBufferHS),
+                   "RC 1 %u %u %u %u %d %d %d %d %lu %lu\n",
+                   (unsigned)((ChassisLink_GetReady() & CHASSIS_LINK_REMOTE_READY) != 0U),
+                   (unsigned)remote.online, (unsigned)remote.switch_high,
+                   (unsigned)remote.switch_low, (int)remote.channels[0],
+                   (int)remote.channels[1], (int)remote.channels[2],
+                   (int)remote.channels[3], (unsigned long)remote.frames,
+                   (unsigned long)remote.rejected);
+  if (length < 0 || (size_t)length >= sizeof(UserTxBufferHS))
+  {
+    return USBD_FAIL;
+  }
+  return CDC_Transmit_HS(UserTxBufferHS, (uint16_t)length);
+}
+
+static uint8_t Cdc_ReplyToCan1(void)
 {
   static const char hex[] = "0123456789ABCDEF";
+  static ChassisCanFrame_t nodes[CHASSIS_CAN_NODES];
+  const uint8_t count = ChassisLink_GetCanNodes(nodes);
+  const uint32_t now = HAL_GetTick();
+  int length;
+  uint8_t i;
+
+  length = snprintf((char *)UserTxBufferHS, sizeof(UserTxBufferHS), "CAN1 1 %u %u",
+                    (unsigned)((ChassisLink_GetReady() & CHASSIS_LINK_CAN_READY) != 0U),
+                    (unsigned)ChassisLink_CanBusOff());
+  if (length < 0 || (size_t)length >= sizeof(UserTxBufferHS))
+  {
+    return USBD_FAIL;
+  }
+  for (i = 0U; i < count; ++i)
+  {
+    const ChassisCanFrame_t *node = &nodes[i];
+    const size_t space = sizeof(UserTxBufferHS) - (size_t)length;
+    uint8_t byte;
+    const int written = snprintf((char *)&UserTxBufferHS[length], space, " %03X:%lu:%lu:",
+                                 (unsigned)node->id, (unsigned long)node->frames,
+                                 (unsigned long)(now - node->last_tick));
+
+    if (written < 0 || (size_t)written + 2U * node->len + 1U >= space)
+    {
+      return USBD_FAIL;
+    }
+    length += written;
+    for (byte = 0U; byte < node->len; ++byte)
+    {
+      UserTxBufferHS[length++] = (uint8_t)hex[node->data[byte] >> 4U];
+      UserTxBufferHS[length++] = (uint8_t)hex[node->data[byte] & 0x0FU];
+    }
+  }
+  UserTxBufferHS[length++] = '\n';
+  return CDC_Transmit_HS(UserTxBufferHS, (uint16_t)length);
+}
+
+static uint8_t Cdc_ReplyToLine(void)
+{
   uint8_t length = s_line_length;
 
   if ((length != 0U) && (s_line[length - 1U] == '\r'))
@@ -366,16 +488,26 @@ static uint8_t Cdc_ReplyToLine(void)
       memcpy(UserTxBufferHS, "PONG 1\n", sizeof("PONG 1\n") - 1U);
       return CDC_Transmit_HS(UserTxBufferHS, sizeof("PONG 1\n") - 1U);
     }
+    if (length == sizeof("RC") - 1U && memcmp(s_line, "RC", length) == 0)
+    {
+      return Cdc_ReplyToRemote();
+    }
+    if (length == sizeof("CAN1") - 1U && memcmp(s_line, "CAN1", length) == 0)
+    {
+      return Cdc_ReplyToCan1();
+    }
+    if (length == sizeof("YAW") - 1U && memcmp(s_line, "YAW", length) == 0)
+    {
+      return Cdc_ReplyToYaw();
+    }
+    if (length == sizeof("IMU") - 1U && memcmp(s_line, "IMU", length) == 0)
+    {
+      return Cdc_ReplyToImu();
+    }
     if ((length == sizeof("STATUS") - 1U) && (memcmp(s_line, "STATUS", length) == 0))
     {
-      const uint8_t status = Ctrl_GetStatus();
-      const uint16_t prefix_length = sizeof("STATUS 1 ") - 1U;
-
-      memcpy(UserTxBufferHS, "STATUS 1 ", prefix_length);
-      UserTxBufferHS[prefix_length] = (uint8_t)hex[status >> 4U];
-      UserTxBufferHS[prefix_length + 1U] = (uint8_t)hex[status & 0x0FU];
-      UserTxBufferHS[prefix_length + 2U] = '\n';
-      return CDC_Transmit_HS(UserTxBufferHS, prefix_length + 3U);
+      memcpy(UserTxBufferHS, "STATUS 1 00\n", sizeof("STATUS 1 00\n") - 1U);
+      return CDC_Transmit_HS(UserTxBufferHS, sizeof("STATUS 1 00\n") - 1U);
     }
   }
 
@@ -413,6 +545,7 @@ static void Cdc_ProcessRx(void)
   /* The line may span multiple packets. Only the consumed packet is reused. */
   (void)USBD_CDC_ReceivePacket(&hUsbDeviceHS);
 }
+#endif /* !VISION_USB_PROTOCOL_ENABLE */
 
 /* USER CODE END PRIVATE_FUNCTIONS_IMPLEMENTATION */
 

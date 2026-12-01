@@ -1,5 +1,7 @@
 # 云台双轴闭环参数（定版）
 
+本文是旧台架的历史记录。文中源码和脚本对应 Git 提交 `3d4a6ef`，现行联调流程见 [CAN1 四轮底盘](CHASSIS.md)。
+
 定版时间：2026-11-19
 对应源码：`Core/Src/ctrl.c`（宏）与 `ctrl.c` 内的 `PID_Init` 调用
 对应硬件：CtrBoard-H7_V1.0（STM32H723VGT6），CAN2 上的 2 台 GM6020
@@ -7,6 +9,8 @@
 这一版是手工调出来的，实测动作平顺、手动拨动后能自行拉回，**后续调参以此为基线**。
 
 当前默认构建供 [USB-C 诊断](USB_CDC.md) 使用，`CTRL_ENABLE=0`。以下轨迹和增益为台架模式的参数基线。台架运行时，任一轴反馈超时或超差会锁定停机，直到控制板复位。
+
+第 1–7 节保留 `main` 分支的纯 P 基线。`bench-pid` 分支的独立云台 PID 版见第 9 节。
 
 2026-11-20 通过逐轴动作核对了实体轴。CAN2 `0x205` 对应 Yaw，`0x206` 对应 Pitch。以下轴名按实测结果校正，原调参值仍归各自的 CAN 节点。
 
@@ -169,7 +173,7 @@ $py = 'C:\Users\18603\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 
 ## 7. 回退
 
-没有 git。源码备份：`Core/Src/main.c.bak`、`main.c.bak2`、`GimbalJointDebugging.ioc.bak`、`GimbalJointDebugging.ioc.bak2`、`GimbalJointDebugging.uvprojx.bak3`。
+本地 Git 的 `main` 分支保留了 PID 改动前的工程。切换分支后需要重新编译，使 `.hex` 和 `.axf` 来自对应源码。
 
 要临时停机而不改代码：把 `CTRL_ENABLE` 改 0 重新编译烧录，或按住板子复位键（松开就恢复驱动，不能当停机开关用）。
 
@@ -183,3 +187,16 @@ $py = 'C:\Users\18603\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\
 | Pitch | `0x206` | 2.90° | 1.63° |
 
 故障演练用 CAN2 硬件滤波暂时屏蔽物理 Pitch 的反馈。最后一帧有效反馈后 50 ms，两轴指令归零。FDCAN 记录 411 帧零指令发出，恢复反馈后仍保持停机。此项验证覆盖接收反馈中断且总线仍能发送的情况。
+
+## 9. 独立台架 PID 版
+
+`bench-pid` 每次启动在所选轴上做一次 60 counts（约 2.64°）的平滑往返，捕获当时的编码器位置作为起点。到测试结束时逐步将正常输出降到零。跟踪误差或相对行程超限、任一轴反馈超时均会立即发零指令并锁定停机。
+
+| 物理轴 | CAN2 反馈 | `Kp` | `Ki` | `Kd` | 积分输出上限 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Pitch | `0x206` | 12.0 | 18.0 | 0.16 | 1050 |
+| Yaw | `0x205` | 6.0 | 14.0 | 0.12 | 900 |
+
+表中是待实机整定的起始值。位置误差用编码器 counts，时间用秒，反馈转速换算为 counts/s。D 项使用实际速度并做 25 ms 低通。积分在输出饱和或受变化率限制时停止同向累积，允许反向卸载。指令幅值上限为 2400，正常变化率上限为 2200 指令单位每秒。
+
+默认构建使用 `CTRL_ENABLE=0`，保留 USB 状态查询和零输出。独立台架测试构建使用 `CTRL_ENABLE=1`，`CTRL_BENCH_AXIS=0` 选择 Pitch，`CTRL_BENCH_AXIS=1` 选择 Yaw。状态记录使用与板上固件匹配的 AXF 运行 `_tools/diag_ctrl.py`。控制阶段 `5` 表示测试结束。

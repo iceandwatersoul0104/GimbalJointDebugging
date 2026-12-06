@@ -1,6 +1,7 @@
 #include "vision_link.h"
 
 #include <math.h>
+#include <stdbool.h>
 #include <string.h>
 #include "main.h"
 #include "usbd_cdc_if.h"
@@ -8,6 +9,10 @@
 
 #define VISION_RX_BUF_SIZE   128U
 #define VISION_TX_FRAME_SIZE (RM_PROTO_HEADER_SIZE + sizeof(rm_gimbal_state_euler_payload_t) + RM_PROTO_CRC_SIZE)
+
+#if VISION_RX_BUF_SIZE < RM_PROTO_HEADER_SIZE + RM_PROTO_MAX_PAYLOAD + RM_PROTO_CRC_SIZE
+#error Vision RX buffer must hold one complete frame
+#endif
 
 volatile VisionDebug_t dbg_vision;
 
@@ -19,6 +24,9 @@ static struct
     uint32_t last_rx_ms;
     uint32_t valid_cnt;
     uint32_t crc_err_cnt;
+    uint32_t idle_cnt;
+    uint32_t fault_cnt;
+    bool     have_cmd;
 } s_rx;
 
 /* Static DMA-safe TX buffer (remains valid until USB IN transfer completes). */
@@ -40,29 +48,16 @@ void VisionLink_Init(void)
     dbg_vision.crc_self_test_ok = (crc == 0x29B1U) ? 1U : 0U;
 }
 
-void VisionLink_FeedRx(const uint8_t *data, uint32_t len, uint32_t now_ms)
+void VisionLink_InvalidateCommand(void)
 {
-    uint32_t i;
+    s_rx.have_cmd = false;
+    s_rx.size = 0U;
+    ++s_rx.fault_cnt;
+}
+
+static void parse_rx(uint32_t now_ms)
+{
     size_t offset = 0U;
-
-    if (data == NULL || len == 0U)
-    {
-        return;
-    }
-
-    dbg_vision.rx_bytes += len;
-
-    for (i = 0U; i < len; ++i)
-    {
-        if (s_rx.size >= sizeof(s_rx.buf))
-        {
-            /* Drop the oldest half on overflow so the stream can resynchronize. */
-            const size_t half = sizeof(s_rx.buf) / 2U;
-            memmove(s_rx.buf, s_rx.buf + half, half);
-            s_rx.size = half;
-        }
-        s_rx.buf[s_rx.size++] = data[i];
-    }
 
     while (offset < s_rx.size)
     {
@@ -113,12 +108,28 @@ void VisionLink_FeedRx(const uint8_t *data, uint32_t len, uint32_t now_ms)
         {
             rm_gimbal_command_payload_t cmd;
             memcpy(&cmd, s_rx.buf + offset + RM_PROTO_HEADER_SIZE, sizeof(cmd));
-            if (isfinite(cmd.yaw) && isfinite(cmd.pitch) && isfinite(cmd.distance))
+            if (cmd.tracking <= 1U && isfinite(cmd.distance) &&
+                fabsf(cmd.yaw) <= VISION_RX_YAW_MAX_ABS_RAD &&
+                fabsf(cmd.pitch) <= VISION_RX_PITCH_MAX_ABS_RAD)
             {
+                if (s_rx.have_cmd && now_ms - s_rx.last_rx_ms >= VISION_RX_TIMEOUT_MS)
+                {
+                    ++s_rx.fault_cnt;
+                }
+                if (cmd.tracking == 0U)
+                {
+                    ++s_rx.idle_cnt;
+                }
                 s_rx.latest_cmd = cmd;
                 s_rx.last_rx_ms = now_ms;
+                s_rx.have_cmd = true;
                 s_rx.valid_cnt++;
                 dbg_vision.rx_valid_cnt = s_rx.valid_cnt;
+            }
+            else
+            {
+                s_rx.have_cmd = false;
+                ++s_rx.fault_cnt;
             }
         }
         offset += frame_len;
@@ -131,6 +142,28 @@ void VisionLink_FeedRx(const uint8_t *data, uint32_t len, uint32_t now_ms)
     }
 }
 
+void VisionLink_FeedRx(const uint8_t *data, uint32_t len, uint32_t now_ms)
+{
+    if (data == NULL)
+    {
+        return;
+    }
+
+    dbg_vision.rx_bytes += len;
+    while (len != 0U)
+    {
+        const size_t available = sizeof(s_rx.buf) - s_rx.size;
+        const size_t count = len < available ? len : available;
+
+        /* Parse before copying the next chunk so early stop frames survive USB bursts. */
+        memcpy(s_rx.buf + s_rx.size, data, count);
+        s_rx.size += count;
+        parse_rx(now_ms);
+        data += count;
+        len -= (uint32_t)count;
+    }
+}
+
 void VisionLink_GetCommand(VisionCommand_t *out)
 {
     rm_gimbal_command_payload_t cmd;
@@ -139,7 +172,8 @@ void VisionLink_GetCommand(VisionCommand_t *out)
     uint32_t valid_cnt;
     uint32_t crc_err_cnt;
     uint32_t primask;
-    uint8_t online;
+    bool have_cmd;
+    bool online;
 
     if (out == NULL)
     {
@@ -152,10 +186,13 @@ void VisionLink_GetCommand(VisionCommand_t *out)
     last_rx_ms  = s_rx.last_rx_ms;
     valid_cnt   = s_rx.valid_cnt;
     crc_err_cnt = s_rx.crc_err_cnt;
+    out->idle_cnt = s_rx.idle_cnt;
+    out->fault_cnt = s_rx.fault_cnt;
+    have_cmd    = s_rx.have_cmd;
     now_ms      = HAL_GetTick();
     __set_PRIMASK(primask);
 
-    online = (valid_cnt != 0U && (now_ms - last_rx_ms) <= VISION_RX_TIMEOUT_MS) ? 1U : 0U;
+    online = have_cmd && now_ms - last_rx_ms < VISION_RX_TIMEOUT_MS;
 
     out->yaw         = cmd.yaw;
     out->pitch       = cmd.pitch;
@@ -164,8 +201,8 @@ void VisionLink_GetCommand(VisionCommand_t *out)
     out->valid_cnt   = valid_cnt;
     out->crc_err_cnt = crc_err_cnt;
     out->online      = online;
-    out->tracking    = (online != 0U && cmd.tracking != 0U) ? 1U : 0U;
-    out->fire        = (online != 0U && cmd.fire != 0U) ? 1U : 0U;
+    out->tracking    = (online && cmd.tracking != 0U) ? 1U : 0U;
+    out->fire        = 0U;
 }
 
 uint8_t VisionLink_SendState(float yaw_rad, float pitch_rad, float roll_rad, uint32_t now_ms)

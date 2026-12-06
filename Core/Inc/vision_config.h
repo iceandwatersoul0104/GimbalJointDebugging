@@ -30,6 +30,9 @@
 #define VISION_TX_PERIOD_MS                 4U    /* 250 Hz state report (spec: 200..500 Hz) */
 #define VISION_RX_TIMEOUT_MS                200U  /* spec: >200 ms without valid 0x01 -> stop */
 #define VISION_IMU_TIMEOUT_MS               100U
+/* The host may unwrap yaw around the MCU's [-pi, pi] angle by up to another pi. */
+#define VISION_RX_YAW_MAX_ABS_RAD            6.284f
+#define VISION_RX_PITCH_MAX_ABS_RAD          3.142f
 
 /* Static state fields for pure-tracking bring-up (spec section 4) */
 #define VISION_BULLET_SPEED_MPS             0.0f
@@ -83,16 +86,12 @@
    Negative lifts the camera (toward negative REP 103 pitch). Scaled by cos(world_pitch). */
 #define VISION_PITCH_GRAVITY_FF             (-2500.0f)
 
-/* In OFF mode before any target is locked, lift Pitch smoothly to level standby (0 rad). */
-#define VISION_PITCH_STANDBY_RAD            0.0f
-#define VISION_PITCH_STANDBY_SLEW_RAD_S     0.80f    /* ~46 deg/s smooth lift */
-
 /* Big Yaw (CAN1 DM-J8006-2EC, MIT mode) tracking limits.
    VISION_YAW_RAW_PER_LEFT_SIGN: sign of raw encoder change when turning LEFT (+yaw).
    From CHASSIS.md: raw increases when heading decreases -> CHASSIS_YAW_SIGN = -1. */
 #define VISION_YAW_RAW_PER_LEFT_SIGN        (-1.0f)
 #define VISION_YAW_MAX_SPEED_RAD_S          2.5f
-#define VISION_YAW_TRAVEL_RAD               2.094395f /* +/-120 deg from OFF entry pose */
+#define VISION_YAW_TRAVEL_RAD               2.094395f /* +/-120 deg from chassis-forward encoder index. */
 #define VISION_YAW_LEAD_RAD                 0.25f
 
 #endif /* VISION_CONFIG_H */

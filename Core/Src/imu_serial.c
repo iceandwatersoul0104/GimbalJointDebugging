@@ -46,6 +46,9 @@ static uint8_t publish_hi91(void)
 {
     const uint16_t expected = (uint16_t)s_frame[4] | ((uint16_t)s_frame[5] << 8U);
     uint16_t crc = crc16_update(0U, s_frame, 4U);
+    int8_t raw_temp;
+    float acc_g[3];
+    float gyr_dps[3];
     float angles[3];
 
     crc = crc16_update(crc, &s_frame[6], HI91_PAYLOAD_BYTES);
@@ -54,11 +57,16 @@ static uint8_t publish_hi91(void)
         return 0U;
     }
 
-    /* HI91 Euler angles start at payload byte 48 and are in degrees. */
+    /* HI91 payload: temp (int8, degC) at 2; acc[3] (G) at 12; gyr[3] (deg/s) at 24; Euler[3] (deg) at 48. */
+    raw_temp = (int8_t)s_frame[6U + 2U];
+    memcpy(acc_g, &s_frame[6U + 12U], sizeof(acc_g));
+    memcpy(gyr_dps, &s_frame[6U + 24U], sizeof(gyr_dps));
     memcpy(angles, &s_frame[6U + 48U], sizeof(angles));
     for (uint8_t i = 0U; i < 3U; ++i)
     {
-        if (!(angles[i] >= -360.0f && angles[i] <= 360.0f))
+        if (!(acc_g[i] >= -32.0f && acc_g[i] <= 32.0f) ||
+            !(gyr_dps[i] >= -4000.0f && gyr_dps[i] <= 4000.0f) ||
+            !(angles[i] >= -360.0f && angles[i] <= 360.0f))
         {
             return 0U;
         }
@@ -67,6 +75,13 @@ static uint8_t publish_hi91(void)
     s_imu_sample.roll_mdeg = (int32_t)(angles[0] * 1000.0f);
     s_imu_sample.pitch_mdeg = (int32_t)(angles[1] * 1000.0f);
     s_imu_sample.yaw_mdeg = (int32_t)(angles[2] * 1000.0f);
+    s_imu_sample.gyro_z_mdegs = (int32_t)(gyr_dps[2] * 1000.0f);
+    for (uint8_t i = 0U; i < 3U; ++i)
+    {
+        s_imu_sample.gyro_dps[i] = gyr_dps[i];
+        s_imu_sample.accel_mps2[i] = acc_g[i] * 9.80665f;
+    }
+    s_imu_sample.temp_c = (float)raw_temp;
     s_imu_sample.last_rx_ms = HAL_GetTick();
     ++s_imu_sample.valid_frames;
     return 1U;

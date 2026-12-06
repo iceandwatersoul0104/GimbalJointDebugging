@@ -11,6 +11,31 @@
 /* 1 = upper two switch bits, 2 = lower two switch bits, 0 = unverified. */
 #define CHASSIS_MODE_SWITCH 1U           /* CL measured on the high DBUS switch field. */
 
+/* Right DBUS switch (switch_low) sub-modes when left switch is in CL:
+   1 = UP   : normal manual drive + 360-deg IMU-stabilized Big Yaw
+   3 = MID  : full-speed spintop drive + 360-deg IMU-stabilized Big Yaw
+   2 = DOWN : standby zero output */
+#define CHASSIS_SUBMODE_UP   1U
+#define CHASSIS_SUBMODE_MID  3U
+#define CHASSIS_SUBMODE_DOWN 2U
+
+/* Spintop (小陀螺) & 360-deg IMU Big Yaw LQR + PID + Hardware MIT parameters.
+   Tuned for >65 deg phase margin with measured Hipnuc HI14R2 50ms yaw / 58ms gyro delay. */
+#define CHASSIS_SPINTOP_TURN              1.00f  /* 1.0 = full max stick turn speed      */
+#define CHASSIS_IMU_YAW_KP                4.6f   /* Outer LQR/P world yaw gain -> rad/s  */
+#define CHASSIS_IMU_YAW_KI                1.0f   /* Middle PID world yaw integral        */
+#define CHASSIS_IMU_YAW_I_LIMIT           0.65f  /* World yaw integral clamp (rad/s)     */
+#define CHASSIS_IMU_YAW_GYRO_KD           0.06f  /* Outer LQR time-aligned gyro damping  */
+#define CHASSIS_IMU_YAW_MIT_KP            0.0f   /* Keep 0: avoids 100Hz pos staircase!  */
+#define CHASSIS_IMU_YAW_MIT_KD            3.35f  /* Stiff, silent J8006 20kHz MIT vel Kd */
+#define CHASSIS_IMU_YAW_FF_DRAG_NM        0.12f  /* Smooth slip-ring drag torque FF (Nm) */
+#define CHASSIS_IMU_YAW_MAX_TORQUE_NM     1.2f   /* Safe Damiao MIT torque FF clamp (Nm) */
+#define CHASSIS_IMU_YAW_MAX_RAD_S         12.0f  /* Max commanded Big Yaw shaft rad/s    */
+#define CHASSIS_IMU_YAW_SLIP_TAU_S        0.140f /* 140ms LPF on delay-matched wheel slip*/
+#define CHASSIS_WHEEL_TURN_RADS_PER_RPM   0.00180f /* Identified chassis rad/s per turn RPM */
+#define CHASSIS_IMU_YAW_DELAY_MS          50U    /* Measured HI91 Euler yaw lag (ms)     */
+#define CHASSIS_IMU_GYRO_DELAY_MS         58U    /* Measured HI91 gyro Z lag vs CAN (ms) */
+
 /* DM J8006-2EC V1.1. The motor ID and CAN feedback arbitration ID are separate. */
 #define CHASSIS_YAW_MOTOR_ID 5U
 #define CHASSIS_YAW_FEEDBACK_ID 0x005U     /* Measured on this chassis. */
@@ -19,13 +44,11 @@
 #define CHASSIS_YAW_SIGN (-1)              /* Encoder sign in the wheel mix frame. */
 #define CHASSIS_YAW_QUERY_MS 10U
 
-/* Camera pan. A positive CH1 requests left in the chassis frame. */
+/* Camera / Gimbal Big Yaw pan via CH1 (360-deg unlimited, positive CH1 turns left). */
 #define CHASSIS_CAMERA_YAW_ENABLE 1U
 #define CHASSIS_CAMERA_YAW_CHANNEL 1U
 #define CHASSIS_CAMERA_YAW_UP_SIGN 1.0f
-#define CHASSIS_CAMERA_YAW_SPEED_RAD_S 0.20f
-#define CHASSIS_CAMERA_YAW_TRAVEL_RAD 0.2617994f  /* +/-15 degrees from the parked position. */
-#define CHASSIS_CAMERA_YAW_LEAD_RAD 0.075f
+#define CHASSIS_CAMERA_YAW_SPEED_RAD_S 2.20f /* ~126 deg/s responsive 360-deg pan */
 #define CHASSIS_CAMERA_YAW_KP 35.0f
 #define CHASSIS_CAMERA_YAW_KD 2.0f
 
@@ -49,26 +72,44 @@
 #define CHASSIS_TURN_CHANNEL 0U
 #define CHASSIS_TURN_SIGN (-1.0f)
 
-/* Chassis parameters. RPM is the C620 speed feedback before reduction.
-   Command units are raw C620 current units. */
-#define CHASSIS_MAX_ROTOR_RPM 1800.0f
-#define CHASSIS_WHEEL_TARGET_SLEW_RPM_PER_S 3600.0f
-#define CHASSIS_MAX_CURRENT 3400.0f
-#define CHASSIS_WHEEL_KP 2.1f
-#define CHASSIS_WHEEL_KI 1.8f
-#define CHASSIS_WHEEL_I_LIMIT 1100.0f
-/* Initial ground-load feedforward, based on recorded rolling current. */
-#define CHASSIS_WHEEL_FEEDFORWARD_CURRENT 700.0f
-#define CHASSIS_WHEEL_FEEDFORWARD_FULL_RPM 80.0f
-#define CHASSIS_WHEEL_CURRENT_RISE_RATE 5000.0f
-#define CHASSIS_WHEEL_CURRENT_RELEASE_RATE 12000.0f
-#define CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM 180.0f
+/* Chassis 3-Layer (Outer LQR + Middle PID + Inner MIT) default parameters
+   (RPM is C620 rotor speed before 19.2:1 reduction; current units: 16384 = 20 A). */
+#define CHASSIS_MAX_ROTOR_RPM 5200.0f
+#define CHASSIS_MAX_TRANSLATE_ROTOR_RPM 2700.0f
+#define CHASSIS_SPINTOP_ROTOR_RPM 2750.0f
+#define CHASSIS_SPINTOP_TARGET_RAD_S 7.0f
+#define CHASSIS_CMD_ACCEL_RPM_PER_S 9500.0f
+#define CHASSIS_WHEEL_TARGET_SLEW_RPM_PER_S 30000.0f
+#define CHASSIS_MAX_CURRENT 8000.0f
+/* Inner M3508 1 kHz MIT Impedance Layer (tau = Kp_mit*(p_des-p) + Kd_mit*(w_des-w) + tau_ff) */
+#define CHASSIS_WHEEL_MIT_KP 380.0f             /* Rotor phase stiffness (current / rad)  */
+#define CHASSIS_WHEEL_MIT_KD 56.4f              /* Rotor omega damping (current / (rad/s))*/
+#define CHASSIS_WHEEL_MIT_POS_WINDOW_RAD 1.6f   /* Elastic rotor phase clamp (rad)        */
+#define CHASSIS_WHEEL_MIT_VISCOUS_FF 0.08f      /* Viscous / back-EMF FF (current / RPM)  */
+/* Middle Disturbance-Observer PID Layer (feeds residual disturbance torque into MIT tau_ff) */
+#define CHASSIS_WHEEL_KP 2.30f
+#define CHASSIS_WHEEL_KI 34.0f
+#define CHASSIS_WHEEL_KD 0.035f
+#define CHASSIS_WHEEL_ACCEL_FF 0.12f
+#define CHASSIS_WHEEL_I_LIMIT 3200.0f
+/* Ground-load Coulomb friction feedforward. */
+#define CHASSIS_WHEEL_FEEDFORWARD_CURRENT 650.0f
+#define CHASSIS_WHEEL_FEEDFORWARD_FULL_RPM 60.0f
+#define CHASSIS_WHEEL_CURRENT_RISE_RATE 60000.0f
+#define CHASSIS_WHEEL_CURRENT_RELEASE_RATE 90000.0f
+#define CHASSIS_WHEEL_OVERSPEED_MARGIN_RPM 400.0f
 #define CHASSIS_STICK_DEADZONE 25
 
+/* Outer Chassis State-Space LQR gains (heading hold & spintop rate + phase-lead). */
+#define CHASSIS_LQR_YAW_KP_RPM_PER_RAD 1950.0f
+#define CHASSIS_LQR_OMEGA_KD_RPM_PER_RADS 225.0f
+#define CHASSIS_LQR_MAX_CORR_RPM 950.0f
+#define CHASSIS_SPINTOP_PHASE_LEAD_S 0.0185f
+
 /* Neutral braking is only active following an armed drive command. */
-#define CHASSIS_BRAKE_KP 1.7f
-#define CHASSIS_BRAKE_MAX_CURRENT 2000.0f
-#define CHASSIS_BRAKE_CURRENT_RISE_RATE 11000.0f
+#define CHASSIS_BRAKE_KP 2.6f
+#define CHASSIS_BRAKE_MAX_CURRENT 4500.0f
+#define CHASSIS_BRAKE_CURRENT_RISE_RATE 35000.0f
 #define CHASSIS_BRAKE_END_RPM 70.0f
 #define CHASSIS_BRAKE_TIMEOUT_MS 1000U
 

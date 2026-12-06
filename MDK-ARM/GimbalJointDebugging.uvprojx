@@ -419,6 +419,11 @@
               <FilePath>../Core/Src/vision_link.c</FilePath>
             </File>
             <File>
+              <FileName>debug_link.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/debug_link.c</FilePath>
+            </File>
+            <File>
               <FileName>chassis_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/chassis_control.c</FilePath>

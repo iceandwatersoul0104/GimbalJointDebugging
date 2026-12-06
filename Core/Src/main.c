@@ -26,6 +26,7 @@
 #include "motor_power.h"
 #include "chassis_control.h"
 #include "chassis_link.h"
+#include "debug_link.h"
 #include "imu_serial.h"
 #include "pitch_motor.h"
 #include "vision_link.h"
@@ -110,6 +111,7 @@ int main(void)
   ImuSerial_Init();
   PitchMotor_Init();
   VisionLink_Init();
+  DebugLink_Init();
   /* USER CODE END 2 */
 
   /* Init scheduler */

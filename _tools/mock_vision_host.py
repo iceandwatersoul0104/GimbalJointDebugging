@@ -262,7 +262,7 @@ def main():
                 continue
             if low in ("stop", "idle", "0"):
                 host.set_idle()
-                print("-> tracking=0 (安全心跳，保持当前姿态)")
+                print("-> tracking=0 (安全心跳，云台请求停止输出)")
                 continue
 
             relative = False

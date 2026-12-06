@@ -18,6 +18,8 @@ void    PitchMotor_Init(void);
 void    PitchMotor_Poll(void);
 uint8_t PitchMotor_GetFeedback(PitchMotorFeedback_t *out, uint32_t now_ms);
 uint8_t PitchMotor_SendCommand(int16_t voltage_cmd, uint8_t stop);
+uint8_t PitchMotor_StopConfirmed(void);
+uint8_t PitchMotor_TxFailed(uint32_t now);
 uint8_t PitchMotor_IsReady(void);
 uint8_t PitchMotor_CanBusOff(void);
 

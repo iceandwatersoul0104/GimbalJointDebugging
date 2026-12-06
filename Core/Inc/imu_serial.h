@@ -14,6 +14,10 @@ typedef struct
     int32_t roll_mdeg;
     int32_t pitch_mdeg;
     int32_t yaw_mdeg;
+    int32_t gyro_z_mdegs;
+    float gyro_dps[3];
+    float accel_mps2[3];
+    float temp_c;
 } ImuSerialSample_t;
 
 void ImuSerial_Init(void);

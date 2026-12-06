@@ -10,11 +10,13 @@ typedef struct
     float    pitch;      /* target world pitch (rad, down positive)*/
     float    distance;   /* target distance (m)                    */
     uint8_t  tracking;   /* 1 if locked & online, else 0           */
-    uint8_t  fire;       /* 1 if fire requested (ignored in track) */
+    uint8_t  fire;       /* Inhibited in this firmware. */
     uint8_t  online;     /* 1 if valid 0x01 received within 200 ms */
     uint32_t last_rx_ms;
     uint32_t valid_cnt;
     uint32_t crc_err_cnt;
+    uint32_t idle_cnt;
+    uint32_t fault_cnt;
 } VisionCommand_t;
 
 /* Live diagnostic snapshot readable over SWD (pyOCD). */
@@ -47,6 +49,7 @@ typedef struct
 extern volatile VisionDebug_t dbg_vision;
 
 void    VisionLink_Init(void);
+void    VisionLink_InvalidateCommand(void);
 void    VisionLink_FeedRx(const uint8_t *data, uint32_t len, uint32_t now_ms);
 void    VisionLink_GetCommand(VisionCommand_t *out);
 uint8_t VisionLink_SendState(float yaw_rad, float pitch_rad, float roll_rad, uint32_t now_ms);

@@ -256,3 +256,7 @@ void vision_rx_feed(vision_rx_parser_t * p, const uint8_t * data, size_t len, ui
      - STM32 调试器里观察 `parser.valid_cnt` 持续递增、`crc_err_cnt == 0`。
 4. **开启电机闭环追踪**：
    - 上述方向 100% 核对正确后，切入自瞄模式，先追静止板子、再慢速移动板子，验证云台丝滑跟踪无反向发散。
+
+---
+
+> **底盘雷达自主导航扩展**：同一条 USB-C 链路现已扩展支持底盘导航控制帧（`0x02`）与 `100 Hz` 底盘里程计状态帧（`0x83`），在遥控器 **`CL + 右下档 ATTI`** 下激活。详见 [RADAR_NAV_PROTOCOL.md](RADAR_NAV_PROTOCOL.md)。

@@ -52,6 +52,7 @@ extern "C" {
 #define DEBUG_ROBOT_MODE_SPINTOP    2U
 #define DEBUG_ROBOT_MODE_STANDBY    3U
 #define DEBUG_ROBOT_MODE_VISION     4U
+#define DEBUG_ROBOT_MODE_RADAR_NAV  5U
 
 #if defined(__CC_ARM) || defined(__ARMCC_VERSION) || defined(_MSC_VER)
 #pragma pack(push, 1)

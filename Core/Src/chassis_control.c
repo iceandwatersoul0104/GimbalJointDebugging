@@ -1432,15 +1432,20 @@ static void control_cycle(DriveState_t *state, uint32_t now, uint32_t interval,
                           float world_pitch_rad, float enc_pitch_rad,
                           bool imu_online, bool lqr_heading_ok,
                           const PitchMotorFeedback_t *pitch_fb,
-                          VisionCommand_t cmd)
+                          VisionCommand_t cmd,
+                          RadarNavCommand_t nav_cmd)
 {
     ChassisRemote_t remote;
     uint8_t mode;
     float heading = 0.0f;
+    float heading_cmd = 0.0f;
     int16_t speeds[WHEEL_COUNT] = {0};
     uint16_t angles[WHEEL_COUNT] = {0};
     float forward, left, turn;
+    bool radar_nav_mode;
     bool spintop_mode;
+
+    dbg_vision.nav_active = 0U;
 
     if (interval >= CHASSIS_CONTROL_GAP_MS)
     {
@@ -1528,22 +1533,20 @@ static void control_cycle(DriveState_t *state, uint32_t now, uint32_t interval,
     }
 
     /* CL switch: right switch (switch_low) selects sub-mode:
-       DOWN (2): standby zero output
-       MID  (3): full-speed spintop + 360-deg IMU-stabilized Big Yaw
-       UP   (1): normal manual drive + 360-deg IMU-stabilized Big Yaw */
+       DOWN (2 / ATTI): USB radar autonomous chassis control (0x02) + IMU-stabilized Big Yaw
+       MID  (3)       : full-speed manual spintop + 360-deg IMU-stabilized Big Yaw
+       UP   (1)       : normal manual drive + 360-deg IMU-stabilized Big Yaw */
     dbg_vision.track_active = 0U;
     s_pitch_target_rad = world_pitch_rad;
     stop_pitch_motor();
 
-    if (remote.switch_low == CHASSIS_SUBMODE_DOWN)
-    {
-        s_robot_mode = DEBUG_ROBOT_MODE_STANDBY;
-        state->phase = DRIVE_READY;
-        stop_all_motion(now);
-        return;
-    }
-    spintop_mode = (remote.switch_low == CHASSIS_SUBMODE_MID);
-    s_robot_mode = spintop_mode ? DEBUG_ROBOT_MODE_SPINTOP : DEBUG_ROBOT_MODE_NORMAL_IMU;
+    radar_nav_mode = (remote.switch_low == CHASSIS_SUBMODE_DOWN);
+    spintop_mode = radar_nav_mode
+                       ? (nav_cmd.online != 0U && nav_cmd.enable != 0U && nav_cmd.spintop != 0U)
+                       : (remote.switch_low == CHASSIS_SUBMODE_MID);
+    s_robot_mode = radar_nav_mode
+                       ? DEBUG_ROBOT_MODE_RADAR_NAV
+                       : (spintop_mode ? DEBUG_ROBOT_MODE_SPINTOP : DEBUG_ROBOT_MODE_NORMAL_IMU);
 
 #if CAMERA_YAW_ACTIVE
     {
@@ -1581,24 +1584,68 @@ static void control_cycle(DriveState_t *state, uint32_t now, uint32_t interval,
         return;
     }
 
-    forward = CHASSIS_FORWARD_SIGN * stick_axis(remote.channels[CHASSIS_FORWARD_CHANNEL]);
-    left = CHASSIS_LEFT_SIGN * stick_axis(remote.channels[CHASSIS_LEFT_CHANNEL]);
-
-    if (spintop_mode)
+    heading_cmd = heading;
+    if (radar_nav_mode)
     {
-#if CAMERA_YAW_ACTIVE
-        if (!s_imu_yaw.active)
+        if (nav_cmd.online != 0U && nav_cmd.enable != 0U)
         {
-            /* Wait (~20 ms) for Big Yaw MIT enable to lock heading before spinning wheels. */
-            stop_wheels();
-            return;
-        }
+            const float max_v_mps = fmaxf(0.10f, s_tune.max_translate_rpm * MPS_PER_ROTOR_RPM);
+            const float max_w_rads = fmaxf(0.50f, s_tune.max_translate_rpm * CHASSIS_WHEEL_TURN_RADS_PER_RPM);
+
+            forward = fminf(fmaxf(nav_cmd.vx_mps / max_v_mps, -1.0f), 1.0f);
+            left = fminf(fmaxf(nav_cmd.vy_mps / max_v_mps, -1.0f), 1.0f);
+            if (spintop_mode)
+            {
+#if CAMERA_YAW_ACTIVE
+                if (!s_imu_yaw.active)
+                {
+                    stop_wheels();
+                    return;
+                }
 #endif
-        turn = CHASSIS_SPINTOP_TURN;
+                turn = CHASSIS_SPINTOP_TURN;
+            }
+            else
+            {
+                turn = fminf(fmaxf(nav_cmd.wz_rads / max_w_rads, -1.0f), 1.0f);
+                if (nav_cmd.frame_chassis != 0U)
+                {
+                    /* Chassis-fixed base_link velocity command (standard Nav2 / chassis LiDAR) */
+                    heading_cmd = 0.0f;
+                }
+            }
+            dbg_vision.nav_active = 1U;
+        }
+        else
+        {
+            /* USB nav offline (>200 ms timeout) or host stop frame: active MIT brake to zero */
+            forward = 0.0f;
+            left = 0.0f;
+            turn = 0.0f;
+            spintop_mode = false;
+        }
     }
     else
     {
-        turn = CHASSIS_TURN_SIGN * stick_axis(remote.channels[CHASSIS_TURN_CHANNEL]);
+        forward = CHASSIS_FORWARD_SIGN * stick_axis(remote.channels[CHASSIS_FORWARD_CHANNEL]);
+        left = CHASSIS_LEFT_SIGN * stick_axis(remote.channels[CHASSIS_LEFT_CHANNEL]);
+
+        if (spintop_mode)
+        {
+#if CAMERA_YAW_ACTIVE
+            if (!s_imu_yaw.active)
+            {
+                /* Wait (~20 ms) for Big Yaw MIT enable to lock heading before spinning wheels. */
+                stop_wheels();
+                return;
+            }
+#endif
+            turn = CHASSIS_SPINTOP_TURN;
+        }
+        else
+        {
+            turn = CHASSIS_TURN_SIGN * stick_axis(remote.channels[CHASSIS_TURN_CHANNEL]);
+        }
     }
 
     if (!spintop_mode && forward == 0.0f && left == 0.0f && turn == 0.0f)
@@ -1621,7 +1668,7 @@ static void control_cycle(DriveState_t *state, uint32_t now, uint32_t interval,
     else
     {
         state->phase = DRIVE_ACTIVE;
-        drive_wheels_lqr(heading, forward, left, turn, spintop_mode, lqr_heading_ok, speeds, angles);
+        drive_wheels_lqr(heading_cmd, forward, left, turn, spintop_mode, lqr_heading_ok, speeds, angles);
     }
 }
 
@@ -1919,6 +1966,7 @@ void ChassisControl_Task(void *argument)
     uint32_t previous_tick = deadline;
     uint32_t last_yaw_request = HAL_GetTick() - CHASSIS_YAW_QUERY_MS;
     uint32_t last_vision_tx = HAL_GetTick() - VISION_TX_PERIOD_MS;
+    uint32_t last_nav_tx = HAL_GetTick() - RADAR_NAV_TX_PERIOD_MS;
     DriveState_t state = {
         .phase = DRIVE_READY,
         .power_on = false,
@@ -1947,6 +1995,7 @@ void ChassisControl_Task(void *argument)
         PitchMotorFeedback_t pitch_fb;
         ChassisYawFeedback_t yaw_fb;
         VisionCommand_t vcmd;
+        RadarNavCommand_t nav_cmd;
         bool imu_online;
         bool yaw_online;
         float world_yaw_rad;
@@ -1992,6 +2041,7 @@ void ChassisControl_Task(void *argument)
         world_roll_rad = wrap_pi(VISION_IMU_ROLL_SIGN * ((float)imu.roll_mdeg * 0.001f * DEG_TO_RAD_F));
 
         VisionLink_GetCommand(&vcmd);
+        VisionLink_GetRadarNavCommand(&nav_cmd);
         dbg_vision.imu_online      = imu_online ? 1U : 0U;
         dbg_vision.pitch_online    = pitch_fb.online;
         dbg_vision.yaw_online      = yaw_online ? 1U : 0U;
@@ -2004,12 +2054,51 @@ void ChassisControl_Task(void *argument)
         dbg_vision.rx_tracking     = vcmd.tracking;
         dbg_vision.cmd_yaw_rad     = vcmd.yaw;
         dbg_vision.cmd_pitch_rad   = vcmd.pitch;
+        dbg_vision.nav_online      = nav_cmd.online;
+        dbg_vision.nav_flags       = (uint8_t)((nav_cmd.enable ? RM_NAV_FLAG_ENABLE : 0U) |
+                                               (nav_cmd.spintop ? RM_NAV_FLAG_SPINTOP : 0U) |
+                                               (nav_cmd.frame_chassis ? RM_NAV_FLAG_FRAME_CHASSIS : 0U));
+        dbg_vision.nav_cmd_vx      = nav_cmd.vx_mps;
+        dbg_vision.nav_cmd_vy      = nav_cmd.vy_mps;
+        dbg_vision.nav_cmd_wz      = nav_cmd.wz_rads;
 
 #if VISION_USB_PROTOCOL_ENABLE
         if (now - last_vision_tx >= VISION_TX_PERIOD_MS)
         {
             (void)VisionLink_SendState(world_yaw_rad, world_pitch_rad, world_roll_rad, now);
             last_vision_tx = now;
+        }
+        else if (now - last_nav_tx >= RADAR_NAV_TX_PERIOD_MS)
+        {
+            rm_chassis_state_payload_t cstate;
+            ChassisRemote_t rc_snap;
+            const bool wheels_ok = (s_debug_frame.motor[0].online != 0U &&
+                                    s_debug_frame.motor[1].online != 0U &&
+                                    s_debug_frame.motor[2].online != 0U &&
+                                    s_debug_frame.motor[3].online != 0U);
+            const bool in_spintop = (s_robot_mode == DEBUG_ROBOT_MODE_SPINTOP) ||
+                                    (s_robot_mode == DEBUG_ROBOT_MODE_RADAR_NAV &&
+                                     dbg_vision.nav_active != 0U && nav_cmd.spintop != 0U);
+
+            ChassisLink_GetRemote(&rc_snap);
+            cstate.mcu_time_ms = now;
+            cstate.vx_mps = s_odom.forward_mps;
+            cstate.vy_mps = -s_odom.right_mps; /* ROS REP 103: left positive */
+            cstate.wz_rads = s_ch_lqr.omega_ch_rads;
+            cstate.odom_x_m = s_odom.x_m;
+            cstate.odom_y_m = -s_odom.y_m;     /* ROS REP 103: left positive */
+            cstate.chassis_yaw_rad = s_ch_lqr.ch_yaw_rad;
+            cstate.gimbal_rel_yaw_rad = s_yaw_heading.heading_rad;
+            cstate.robot_mode = s_robot_mode;
+            cstate.status_flags = (uint8_t)(
+                ((s_robot_mode == DEBUG_ROBOT_MODE_RADAR_NAV) ? RM_CHASSIS_STATUS_NAV_MODE : 0U) |
+                ((dbg_vision.nav_active != 0U) ? RM_CHASSIS_STATUS_NAV_ACTIVE : 0U) |
+                (in_spintop ? RM_CHASSIS_STATUS_SPINTOP : 0U) |
+                (imu_online ? RM_CHASSIS_STATUS_IMU_ONLINE : 0U) |
+                ((yaw_online && wheels_ok) ? RM_CHASSIS_STATUS_CAN_OK : 0U) |
+                ((rc_snap.online != 0U) ? RM_CHASSIS_STATUS_RC_ONLINE : 0U));
+            (void)VisionLink_SendChassisState(&cstate);
+            last_nav_tx = now;
         }
 #endif
 
@@ -2024,7 +2113,7 @@ void ChassisControl_Task(void *argument)
             const bool lqr_heading_ok = imu_online && yaw_online && s_yaw_heading.initialized;
             control_cycle(&state, now, tick - previous_tick,
                           world_yaw_rad, world_gyro_z_rads, world_pitch_rad, enc_pitch_rad,
-                          imu_online, lqr_heading_ok, &pitch_fb, vcmd);
+                          imu_online, lqr_heading_ok, &pitch_fb, vcmd, nav_cmd);
             LL_IWDG_ReloadCounter(IWDG1);
         }
         else

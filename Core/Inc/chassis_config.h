@@ -14,7 +14,7 @@
 /* Right DBUS switch (switch_low) sub-modes when left switch is in CL:
    1 = UP   : normal manual drive + 360-deg IMU-stabilized Big Yaw
    3 = MID  : full-speed spintop drive + 360-deg IMU-stabilized Big Yaw
-   2 = DOWN : standby zero output */
+   2 = DOWN : USB radar autonomous chassis control (ATTI, cmd_id 0x02) + IMU Big Yaw */
 #define CHASSIS_SUBMODE_UP   1U
 #define CHASSIS_SUBMODE_MID  3U
 #define CHASSIS_SUBMODE_DOWN 2U

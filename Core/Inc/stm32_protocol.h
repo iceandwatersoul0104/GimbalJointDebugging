@@ -15,12 +15,27 @@ extern "C" {
 #define RM_PROTO_MAX_PAYLOAD            64U
 
 #define RM_PROTO_CMD_GIMBAL_COMMAND     0x01U
+#define RM_PROTO_CMD_CHASSIS_NAV        0x02U
 #define RM_PROTO_CMD_GIMBAL_STATE_EULER 0x81U
 #define RM_PROTO_CMD_GIMBAL_STATE_QUAT  0x82U
+#define RM_PROTO_CMD_CHASSIS_STATE      0x83U
 
 #define RM_COLOR_BLUE                   0U
 #define RM_COLOR_RED                    1U
 #define RM_COLOR_UNKNOWN                255U
+
+/* Bitmask flags for rm_chassis_nav_command_payload_t.flags (cmd_id = 0x02) */
+#define RM_NAV_FLAG_ENABLE              (1U << 0) /* 1 = allow motion, 0 = active brake/stop        */
+#define RM_NAV_FLAG_SPINTOP             (1U << 1) /* 1 = full-speed spintop while translating       */
+#define RM_NAV_FLAG_FRAME_CHASSIS       (1U << 2) /* 0 = gimbal heading frame, 1 = chassis base_link*/
+
+/* Bitmask flags for rm_chassis_state_payload_t.status_flags (cmd_id = 0x83) */
+#define RM_CHASSIS_STATUS_NAV_MODE      (1U << 0) /* 1 = RC in CL+DOWN(ATTI) radar control mode     */
+#define RM_CHASSIS_STATUS_NAV_ACTIVE    (1U << 1) /* 1 = valid 0x02 nav cmd enabled and driving     */
+#define RM_CHASSIS_STATUS_SPINTOP       (1U << 2) /* 1 = chassis currently in spintop mode          */
+#define RM_CHASSIS_STATUS_IMU_ONLINE    (1U << 3) /* 1 = HI14R2 IMU online                          */
+#define RM_CHASSIS_STATUS_CAN_OK        (1U << 4) /* 1 = 4 wheels + Big Yaw CAN1 online             */
+#define RM_CHASSIS_STATUS_RC_ONLINE     (1U << 5) /* 1 = DBUS remote online                         */
 
 #if defined(__CC_ARM) || defined(__ARMCC_VERSION) || defined(_MSC_VER)
 #pragma pack(push, 1)
@@ -66,6 +81,33 @@ typedef struct RM_PACKED
     uint8_t  fire_allowed;
 } rm_gimbal_state_quat_payload_t;
 
+/* Host -> MCU: cmd_id = 0x02, len = 14, total frame = 20 bytes
+   ROS REP 103 velocity command for CL+DOWN(ATTI) radar navigation mode. */
+typedef struct RM_PACKED
+{
+    float    vx_mps;   /* forward linear velocity (m/s, forward positive)   */
+    float    vy_mps;   /* lateral linear velocity (m/s, left positive)      */
+    float    wz_rads;  /* yaw angular velocity (rad/s, CCW/left positive)   */
+    uint8_t  flags;    /* RM_NAV_FLAG_* bitmask                             */
+    uint8_t  reserved; /* set to 0                                          */
+} rm_chassis_nav_command_payload_t;
+
+/* MCU -> Host: cmd_id = 0x83, len = 34, total frame = 40 bytes
+   100 Hz chassis odometry & radar-mode status feedback (ROS REP 103). */
+typedef struct RM_PACKED
+{
+    uint32_t mcu_time_ms;
+    float    vx_mps;             /* measured chassis forward velocity (m/s, fwd +)  */
+    float    vy_mps;             /* measured chassis lateral velocity (m/s, left +) */
+    float    wz_rads;            /* measured chassis yaw rate (rad/s, CCW/left +)   */
+    float    odom_x_m;           /* integrated world X position (m)                 */
+    float    odom_y_m;           /* integrated world Y position (m, left +)         */
+    float    chassis_yaw_rad;    /* world chassis yaw (rad, CCW/left +)             */
+    float    gimbal_rel_yaw_rad; /* gimbal yaw relative to chassis (rad, CCW/left +)*/
+    uint8_t  robot_mode;         /* 0=HL,1=NORMAL,2=SPINTOP,3=STANDBY,4=VISION,5=NAV*/
+    uint8_t  status_flags;       /* RM_CHASSIS_STATUS_* bitmask                     */
+} rm_chassis_state_payload_t;
+
 #if defined(__CC_ARM) || defined(__ARMCC_VERSION) || defined(_MSC_VER)
 #pragma pack(pop)
 #endif
@@ -74,6 +116,8 @@ typedef struct RM_PACKED
 typedef char rm_check_cmd_size_t[(sizeof(rm_gimbal_command_payload_t) == 14U) ? 1 : -1];
 typedef char rm_check_euler_size_t[(sizeof(rm_gimbal_state_euler_payload_t) == 23U) ? 1 : -1];
 typedef char rm_check_quat_size_t[(sizeof(rm_gimbal_state_quat_payload_t) == 27U) ? 1 : -1];
+typedef char rm_check_nav_cmd_size_t[(sizeof(rm_chassis_nav_command_payload_t) == 14U) ? 1 : -1];
+typedef char rm_check_ch_state_size_t[(sizeof(rm_chassis_state_payload_t) == 34U) ? 1 : -1];
 
 /* CRC-16/CCITT-FALSE: Poly=0x1021, Init=0xFFFF, RefIn=false, RefOut=false, XorOut=0x0000.
    Self-test: rm_crc16_ccitt_false((const uint8_t *)"123456789", 9) == 0x29B1. */

@@ -35,8 +35,13 @@ extern USBD_HandleTypeDef hUsbDeviceHS;
 #define ROTOR_RAD_PER_COUNT (TWO_PI_F / 8192.0f)
 #define RPM_TO_RADS_F (TWO_PI_F / 60.0f)
 #define M3508_GEAR_RATIO (3591.0f / 187.0f)
-#define MECANUM_WHEEL_RADIUS_M 0.076f
-#define MPS_PER_ROTOR_RPM ((TWO_PI_F * MECANUM_WHEEL_RADIUS_M) / (60.0f * M3508_GEAR_RATIO))
+#define SQRT2_F 1.41421356f
+#define OMNI_WHEEL_RADIUS_M 0.076f
+/* Single-wheel rim speed (m/s) per M3508 rotor RPM. */
+#define WHEEL_RIM_MPS_PER_ROTOR_RPM ((TWO_PI_F * OMNI_WHEEL_RADIUS_M) / (60.0f * M3508_GEAR_RATIO))
+/* X-type 45-deg omni-wheel chassis translation speed (m/s) per axis-component rotor RPM:
+   v_wheel = (vx +/- vy) / sqrt(2)  <=>  v_chassis = sqrt(2) * v_wheel_proj. */
+#define MPS_PER_ROTOR_RPM (SQRT2_F * WHEEL_RIM_MPS_PER_ROTOR_RPM)
 
 typedef struct
 {

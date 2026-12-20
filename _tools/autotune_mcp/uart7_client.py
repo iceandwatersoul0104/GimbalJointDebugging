@@ -37,7 +37,8 @@ MANEUVER_STRAFE_ROUNDTRIP = 5
 
 M3508_GEAR_RATIO = 3591.0 / 187.0
 WHEEL_RADIUS_M = 0.076
-MPS_PER_ROTOR_RPM = (2.0 * math.pi * WHEEL_RADIUS_M) / (60.0 * M3508_GEAR_RATIO)
+# X-type 45-deg omni-wheel chassis translation speed (m/s) per axis-component rotor RPM
+MPS_PER_ROTOR_RPM = math.sqrt(2.0) * (2.0 * math.pi * WHEEL_RADIUS_M) / (60.0 * M3508_GEAR_RATIO)
 
 
 def crc16_mcrf4xx(data: bytes) -> int:

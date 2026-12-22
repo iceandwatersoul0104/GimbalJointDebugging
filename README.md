@@ -59,8 +59,10 @@
 | --- | --- | --- | --- | --- |
 | `0x01` | 上位机 → STM32 | `20 B` / `100 Hz` | 视觉自瞄目标 `(yaw, pitch, tracking, distance)` | [STM32_PROTOCOL_SPEC.md](STM32_PROTOCOL_SPEC.md) |
 | `0x81` | STM32 → 上位机 | `29 B` / `250 Hz` | 云台世界姿态欧拉角 `(yaw, pitch, roll)` | [STM32_PROTOCOL_SPEC.md](STM32_PROTOCOL_SPEC.md) |
-| **`0x02`** | **上位机 → STM32** | **`20 B` / `50–100 Hz`** | **雷达底盘导航速度 `(vx_mps, vy_mps, wz_rads, flags)`** | **[RADAR_NAV_PROTOCOL.md](RADAR_NAV_PROTOCOL.md)** |
-| **`0x83`** | **STM32 → 上位机** | **`40 B` / `100 Hz`** | **底盘实测速度、里程计 `(x, y)`、底盘/云台角与状态位** | **[RADAR_NAV_PROTOCOL.md](RADAR_NAV_PROTOCOL.md)** |
+| `0x02` | 上位机 → STM32 | `20 B` / `50–100 Hz` | 雷达底盘导航速度 V1（与 V2 `0x03` 互斥） | [RADAR_NAV_PROTOCOL.md](RADAR_NAV_PROTOCOL.md) |
+| **`0x03`** | **上位机 → STM32** | **`26 B` / `100 Hz`** | **雷达双自转控制 V2（`STOP / HOLD / PATROL` + 独立底盘自转）** | **[RADAR_NAV_PROTOCOL_V2.md](RADAR_NAV_PROTOCOL_V2.md)** |
+| **`0x83`** | **STM32 → 上位机** | **`40 B` / `100 Hz`** | **底盘实测速度、里程计 `(x, y)`、底盘/云台角与状态位** | **[RADAR_NAV_PROTOCOL_V2.md](RADAR_NAV_PROTOCOL_V2.md)** |
+| **`0x84`** | **STM32 → 上位机** | **`32 B` / `250 Hz`** | **大 Yaw 与双自转高频反馈（`1 MHz` 微秒戳、`echo_seq`、`caps=0x0F`、`faults`）** | **[RADAR_NAV_PROTOCOL_V2.md](RADAR_NAV_PROTOCOL_V2.md)** |
 
 上位机联调与离线协议自测脚本：
 ```bash

@@ -30,11 +30,13 @@
 #define VISION_TX_PERIOD_MS                 4U    /* 250 Hz state report (spec: 200..500 Hz) */
 #define VISION_RX_TIMEOUT_MS                200U  /* spec: >200 ms without valid 0x01 -> stop */
 #define VISION_IMU_TIMEOUT_MS               100U
-/* Radar autonomous chassis navigation (USB-C cmd_id 0x02 RX / 0x83 TX, CL+DOWN ATTI mode). */
+/* Radar autonomous chassis navigation (USB-C V1 0x02 / V2 0x03 RX, 0x83 100Hz & 0x84 250Hz TX). */
 #define RADAR_NAV_TX_PERIOD_MS              10U   /* 100 Hz chassis odom/status feedback (0x83) */
-#define RADAR_NAV_RX_TIMEOUT_MS             200U  /* >200 ms without valid 0x02 -> active brake */
-#define RADAR_NAV_RX_MAX_VEL_MPS            5.0f  /* sanity reject limit (m/s); control clamps to max_translate */
-#define RADAR_NAV_RX_MAX_OMEGA_RADS         15.0f /* sanity reject limit (rad/s); control clamps to max_turn */
+#define RADAR_SPIN_TX_PERIOD_MS             4U    /* 250 Hz high-rate spin/yaw feedback (0x84)  */
+#define RADAR_NAV_RX_TIMEOUT_MS             200U  /* V1 max timeout & V2 upper bound on ttl_ms  */
+#define RADAR_PROTO_CONFLICT_WINDOW_MS      500U  /* V1(0x02) vs V2(0x03) mutual exclusion window*/
+#define RADAR_NAV_RX_MAX_VEL_MPS            5.0f  /* sanity reject limit (m/s)                  */
+#define RADAR_NAV_RX_MAX_OMEGA_RADS         15.0f /* sanity reject limit (rad/s)                */
 /* The host may unwrap yaw around the MCU's [-pi, pi] angle by up to another pi. */
 #define VISION_RX_YAW_MAX_ABS_RAD            6.284f
 #define VISION_RX_PITCH_MAX_ABS_RAD          3.142f

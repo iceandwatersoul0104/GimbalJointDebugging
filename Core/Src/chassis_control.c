@@ -15,6 +15,7 @@
 #include "usbd_def.h"
 #include "vision_config.h"
 #include "vision_link.h"
+#include "ws2812_led.h"
 
 extern USBD_HandleTypeDef hUsbDeviceHS;
 
@@ -2457,6 +2458,63 @@ void ChassisControl_Task(void *argument)
         dbg_vision.spin_faults = s_v2.faults;
         dbg_vision.spin_mode = s_v2.active_mode;
         dbg_vision.spin_echo_seq = spin_cmd.echo_seq;
+
+        /* Update DM-MC02 onboard WS2812 RGB LED (PA7 / SPI6_MOSI) at 50 Hz */
+        {
+            Ws2812Status_t led_st = LED_STATUS_ESTOP;
+            ChassisRemote_t rc_led;
+            const uint16_t non_rc_faults = (uint16_t)(s_v2.faults &
+                (uint16_t)(~(RM_SPIN_FAULT_RC_OFFLINE | RM_SPIN_FAULT_ESTOP)));
+
+            ChassisLink_GetRemote(&rc_led);
+            if (!watchdog_ready || (s_v2.faults & RM_SPIN_FAULT_ESTOP) != 0U)
+            {
+                led_st = LED_STATUS_ESTOP;
+            }
+            else if (rc_led.online == 0U)
+            {
+                led_st = LED_STATUS_RC_OFFLINE;
+            }
+            else if (non_rc_faults != 0U)
+            {
+                led_st = LED_STATUS_FAULT;
+            }
+            else if (s_robot_mode == DEBUG_ROBOT_MODE_VISION)
+            {
+                led_st = (dbg_vision.track_active != 0U) ? LED_STATUS_VISION_TRACK
+                                                         : LED_STATUS_VISION_IDLE;
+            }
+            else if (s_robot_mode == DEBUG_ROBOT_MODE_SPINTOP)
+            {
+                led_st = LED_STATUS_MANUAL_SPINTOP;
+            }
+            else if (s_robot_mode == DEBUG_ROBOT_MODE_NORMAL_IMU)
+            {
+                led_st = LED_STATUS_MANUAL_NORMAL;
+            }
+            else if (s_robot_mode == DEBUG_ROBOT_MODE_RADAR_NAV)
+            {
+                if (s_v2.chassis_spin_active ||
+                    (spin_cmd.have_seq == 0U && dbg_vision.nav_active != 0U && nav_cmd.spintop != 0U))
+                {
+                    led_st = LED_STATUS_NAV_SPINTOP;
+                }
+                else if (s_v2.state == V2_STATE_PATROL)
+                {
+                    led_st = LED_STATUS_NAV_PATROL;
+                }
+                else if (s_v2.state == V2_STATE_HOLD ||
+                         (spin_cmd.have_seq == 0U && dbg_vision.nav_active != 0U))
+                {
+                    led_st = LED_STATUS_NAV_HOLD;
+                }
+                else
+                {
+                    led_st = LED_STATUS_NAV_STANDBY;
+                }
+            }
+            Ws2812Led_UpdateStatus(now, led_st);
+        }
 
 #if VISION_USB_PROTOCOL_ENABLE
         /* Same-cycle dual feedback: 0x84 @ 250 Hz (4 ms) + 0x83 @ 100 Hz (10 ms),

@@ -424,6 +424,11 @@
               <FilePath>../Core/Src/debug_link.c</FilePath>
             </File>
             <File>
+              <FileName>ws2812_led.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/ws2812_led.c</FilePath>
+            </File>
+            <File>
               <FileName>chassis_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/chassis_control.c</FilePath>

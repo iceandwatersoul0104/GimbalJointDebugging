@@ -30,6 +30,7 @@
 #include "imu_serial.h"
 #include "pitch_motor.h"
 #include "vision_link.h"
+#include "ws2812_led.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -112,6 +113,7 @@ int main(void)
   PitchMotor_Init();
   VisionLink_Init();
   DebugLink_Init();
+  Ws2812Led_Init();
   /* USER CODE END 2 */
 
   /* Init scheduler */
